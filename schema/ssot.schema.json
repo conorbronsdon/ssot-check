@@ -1,8 +1,8 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://github.com/conorbronsdon/ssot-check/schema/ssot.schema.json",
+  "$id": "https://github.com/conorbronsdon/context-drift/schema/ssot.schema.json",
   "title": ".ssot.yaml manifest",
-  "description": "Single-source-of-truth manifest: one canonical location per fact plus every hand-copied instance. The ssot-check CLI re-implements these checks in stdlib (validate subcommand); this schema is for editors and CI YAML-linting.",
+  "description": "Single-source-of-truth manifest: one canonical location per fact plus every hand-copied instance. The context-drift CLI re-implements these checks in stdlib (validate subcommand); this schema is for editors and CI YAML-linting.",
   "type": "object",
   "anyOf": [
     { "required": ["facts"] },

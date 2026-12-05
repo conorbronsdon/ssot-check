@@ -1,17 +1,22 @@
-# ssot-check
+# context-drift
+
+*Formerly `ssot-check`. The CLI file (`ssot_check.py`), the `.ssot.yaml`
+manifest, the `SSOT_*` environment variables and the `ssot-check` pre-commit
+hook ids keep their names, so existing setups work unchanged; the old
+repository URL redirects here.*
 
 **Keep the files your agents read true: no drifted facts, no stale copied
 skills, no instructions past the load limit.**
 
 <p align="center">
   <img src="docs/demo.gif" width="820"
-       alt="Terminal demo: ssot-check budget reports that memory/MEMORY.md is 206 lines, over Claude Code's 200-line load limit, and that its '## Security' section at line 205 is never loaded. Then ssot-check vendor --diff reports a copied writing skill as stale: upstream added the rule 'Never use leverage as a verb', and the command exits 1." />
+       alt="Terminal demo: context-drift budget reports that memory/MEMORY.md is 206 lines, over Claude Code's 200-line load limit, and that its '## Security' section at line 205 is never loaded. Then ssot-check vendor --diff reports a copied writing skill as stale: upstream added the rule 'Never use leverage as a verb', and the command exits 1." />
 </p>
 
 Agents act on what they read: `AGENTS.md`, `CLAUDE.md`, skills, memory files
 and the docs those point to. When one of those files goes stale, the agent
 doesn't throw an error. It follows the wrong rule, quotes the old number, or
-never sees the section that mattered. ssot-check is a deterministic,
+never sees the section that mattered. context-drift is a deterministic,
 dependency-free CLI (plus an agent skill, a pre-commit hook and a GitHub
 Action) that catches three kinds of silent rot:
 
@@ -31,7 +36,7 @@ drift costs the most.
 ### Try it in ten seconds (no setup)
 
 ```bash
-curl -sO https://raw.githubusercontent.com/conorbronsdon/ssot-check/main/ssot_check.py
+curl -sO https://raw.githubusercontent.com/conorbronsdon/context-drift/main/ssot_check.py
 python3 ssot_check.py budget --root .
 ```
 
@@ -59,7 +64,7 @@ Docs repeat facts. A price lives in `pricing.md`, then gets hand-copied into a
 media kit, a landing page, and a README. Someone updates the price in one place.
 The copies drift — and nobody notices until a customer does.
 
-`ssot-check` records where each fact's canonical value lives in a `.ssot.yaml`
+`context-drift` records where each fact's canonical value lives in a `.ssot.yaml`
 manifest, then verifies every copy against it on each run. One canonical,
 everything else is a copy. Drift is reported with exact `file:line` locations and
 a proposed value — never a silent edit.
@@ -425,7 +430,7 @@ Windows form, on any OS) are not allowed in a named repo's `file`.
 A copy — or the canonical — may live in another repo, named with `repo:` (see
 above) or reached by a path that escapes the repo root
 (`../marketing-site/pricing.html`) or an absolute path. Prefer `repo:`; raw
-relative paths still work. These are never edited. `ssot-check` reports drift in a sibling repo; it never fixes it.
+relative paths still work. These are never edited. `context-drift` reports drift in a sibling repo; it never fixes it.
 
 **By default**, the sibling's working-tree file is read and nothing in that repo
 is touched — no network call, no git command that writes. The report identifies
@@ -434,13 +439,13 @@ non-default branch or has uncommitted changes. This prevents a parked feature
 branch from masquerading as the state of the repository.
 
 The sibling's own git configuration is not trusted. Every git command
-ssot-check runs ignores the system config, turns off fsmonitor, hooks and
+context-drift runs ignores the system config, turns off fsmonitor, hooks and
 automatic maintenance, and blanks any filter or diff driver the repo defines, so
 the repo's config cannot make a read run a command. With its clean filters off, a file
 those filters handle (git-lfs, say) can look modified when it is not, so a
 checkout whose only changes are to such files is labelled "possibly dirty".
 
-**With `--fetch`**, and if the sibling is a git repo, `ssot-check` runs
+**With `--fetch`**, and if the sibling is a git repo, `context-drift` runs
 `git fetch` there and compares against its remote-tracking ref
 (`branch@{upstream}`, else `origin/HEAD`) via `git show`. Be clear about the
 cost, because it is the tool's entire write surface:
@@ -467,7 +472,7 @@ unreadable, or the sibling has no remote-tracking ref — the fact is reported
 
 ## YAML subset — what the parser supports
 
-`ssot-check` has no third-party dependencies, so it ships a small, tested parser
+`context-drift` has no third-party dependencies, so it ships a small, tested parser
 for a **subset** of YAML — enough for the manifest, not a general YAML loader.
 
 **Supported:** block mappings (`key: value`), block sequences (`- item`) of
@@ -733,14 +738,15 @@ repository's `.pre-commit-config.yaml`:
 
 ```yaml
 repos:
-  - repo: https://github.com/conorbronsdon/ssot-check
+  - repo: https://github.com/conorbronsdon/context-drift
     rev: v0.3.1
     hooks:
       - id: ssot-check            # check, on every commit
       - id: ssot-check-validate   # validate, when .ssot.yaml changes
+      # `context-drift` and `context-drift-validate` are aliases of these ids.
 ```
 
-Both hooks run the stdlib script directly; nothing is installed. `ssot-check`
+Both hooks run the stdlib script directly; nothing is installed. `context-drift`
 runs on every commit, because drift can come from any file. Pass extra
 options with `args:`, for example `args: [--repo, site=../site]`.
 The hooks ship from v0.2.0. They run `ssot_check.py` through its
@@ -769,7 +775,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: conorbronsdon/ssot-check@v0.3.1
+      - uses: conorbronsdon/context-drift@v0.3.1
         with:
           manifest: .ssot.yaml   # optional (default)
           discover: warn         # optional; off (default) or warn
@@ -837,8 +843,8 @@ The repository root is also a Claude Code plugin, with its manifest in
 holds a single-plugin marketplace, so you can install it from Claude Code:
 
 ```
-/plugin marketplace add conorbronsdon/ssot-check
-/plugin install ssot-check@ssot-check
+/plugin marketplace add conorbronsdon/context-drift
+/plugin install context-drift@context-drift
 ```
 
 The plugin installs the whole repository and exposes the `skills/` adapter,

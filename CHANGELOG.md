@@ -33,6 +33,13 @@ All notable changes to ssot-check are documented here. The format follows
 
 ### Changed
 
+- **Renamed to context-drift** (repository, plugin, skill, GitHub Action
+  display name and docs). Compatible by design: `ssot_check.py`, the
+  `.ssot.yaml` manifest, the `SSOT_*` environment variables, the CLI's output
+  and the `ssot-check` / `ssot-check-validate` pre-commit hook ids keep their
+  names; `context-drift` and `context-drift-validate` are new hook aliases.
+  GitHub redirects the old repository URL. Plugin users reinstall as
+  `context-drift@context-drift`.
 - README and skill repositioned around agent instruction files: fact drift,
   stale copied skills, and content past the load limit.
 - New demo GIF (`budget` finding a `MEMORY.md` section past the load limit,

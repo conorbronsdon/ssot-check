@@ -1,10 +1,10 @@
 ---
-name: ssot-check
+name: context-drift
 description: Audit documentation and agent instruction files for copied-fact drift, stale vendored skills, content past a runtime's load limit, missing SSOT pointers, and disconnected setup guides. Use for stale facts, MEMORY.md/AGENTS.md/CLAUDE.md size, copied skills, orphaned handoffs, unclear ownership, or an SSOT manifest.
 argument-hint: "[discover|check|explain <fact>|pointers|budget|vendor]"
 ---
 
-# SSOT Check
+# Context Drift
 
 Audit both ways documentation loses its source of truth: copied values drift,
 and useful source documents become disconnected from the places readers start.

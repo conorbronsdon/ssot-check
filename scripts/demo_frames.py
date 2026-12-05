@@ -1,4 +1,4 @@
-# Frame spec for the ssot-check demo GIF.
+# Frame spec for the context-drift demo GIF.
 # Rendered by scripts/render_demo.py (canonical path: demo.tape via vhs).
 #
 # Output shown is REAL: captured from ssot_check.py run against a small demo
@@ -7,7 +7,7 @@
 # `vendor` finds a copied skill that fell behind its upstream. Both exit 1.
 # Long lines are trimmed to fit the frame; nothing else is edited.
 
-TITLE = "ssot-check — keep the files your agents read true"
+TITLE = "context-drift — keep the files your agents read true"
 
 FRAMES = [
     ("out", [

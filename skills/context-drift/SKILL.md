@@ -1,10 +1,10 @@
 ---
-name: ssot-check
+name: context-drift
 license: MIT
 description: Audit copied facts, stale vendored skills, agent instructions past a runtime's load limit, missing SSOT pointers, and disconnected setup guides. Use for documentation drift, MEMORY.md/AGENTS.md size, copied skills, cross-repo ownership, or an SSOT manifest.
 ---
 
-# SSOT Check
+# Context Drift
 
 Read [the canonical skill](../../SKILL.md) completely before acting.
 Resolve its resource links from the plugin root (two directories above this

@@ -1,7 +1,7 @@
-# pre-commit hooks for ssot-check (https://pre-commit.com).
+# pre-commit hooks for context-drift (formerly ssot-check) (https://pre-commit.com).
 # In a repository with a .ssot.yaml, add to .pre-commit-config.yaml:
 #
-#   - repo: https://github.com/conorbronsdon/ssot-check
+#   - repo: https://github.com/conorbronsdon/context-drift
 #     rev: v0.3.1
 #     hooks:
 #       - id: ssot-check
@@ -26,4 +26,19 @@
   language: script
   pass_filenames: false
   # validate reads ./.ssot.yaml, so run it when that file changes.
+  files: '^\.ssot\.yaml$'
+# Aliases under the new name; identical to the two hooks above.
+- id: context-drift
+  name: context-drift (copied-fact drift)
+  description: Verify every copy in .ssot.yaml against its canonical value.
+  entry: ssot_check.py check
+  language: script
+  pass_filenames: false
+  always_run: true
+- id: context-drift-validate
+  name: context-drift validate (manifest structure)
+  description: Validate .ssot.yaml against the documented schema.
+  entry: ssot_check.py validate
+  language: script
+  pass_filenames: false
   files: '^\.ssot\.yaml$'

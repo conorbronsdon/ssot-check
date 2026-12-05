@@ -1,4 +1,4 @@
-name: "ssot-check"
+name: "context-drift"
 description: "Audit single-source-of-truth drift: verify every hand-copied fact still matches its canonical value."
 branding:
   icon: "check-circle"
