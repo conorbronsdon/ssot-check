@@ -403,8 +403,11 @@ class VendorTests(unittest.TestCase):
         self.assertEqual((code, row["status"]), (1, "unverified"))
 
     def test_sibling_path_upstream_uses_cross_repo_read(self):
-        # An upstream given as a sibling path (no `repo:`) is a cross-repo
-        # read like a named repo, so --fetch applies to it too.
+        # An upstream given as a sibling path (no `repo:`) goes through the
+        # cross-repo reader like a named repo. "local (not a git repo)" is the
+        # label only that reader's --fetch branch produces; the plain local
+        # read says "local". (Fetching from a real remote is covered by the
+        # cross-repo fact tests, which share _read_cross_repo.)
         write(os.path.join(self.root, "skills", "SKILL.md"),
               "# Skill\nv2 rules\n")
         write(os.path.join(self.root, ".ssot.yaml"),

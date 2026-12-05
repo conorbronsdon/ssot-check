@@ -1,5 +1,5 @@
 name: "context-drift"
-description: "Keep the files your agents read true: copied-fact drift, stale vendored skills, and instruction files past a runtime's load limit."
+description: "Keep agent instruction files true: copied-fact drift, stale vendored skills, files past a load limit."
 branding:
   icon: "check-circle"
   color: "blue"
