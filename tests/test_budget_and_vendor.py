@@ -406,8 +406,7 @@ class VendorTests(unittest.TestCase):
         # An upstream given as a sibling path (no `repo:`) goes through the
         # cross-repo reader like a named repo. "local (not a git repo)" is the
         # label only that reader's --fetch branch produces; the plain local
-        # read says "local". (Fetching from a real remote is covered by the
-        # cross-repo fact tests, which share _read_cross_repo.)
+        # read says "local".
         write(os.path.join(self.root, "skills", "SKILL.md"),
               "# Skill\nv2 rules\n")
         write(os.path.join(self.root, ".ssot.yaml"),
