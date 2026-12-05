@@ -1804,7 +1804,12 @@ class UnknownKeyTests(unittest.TestCase):
                  ["properties"], sc.FRESHNESS_KEYS),
                 ("locator", defs["locator"]["properties"], sc.LOCATOR_KEYS),
                 ("copy", defs["copy"]["properties"], sc.COPY_KEYS),
-                ("guard", defs["guard"]["properties"], sc.GUARD_KEYS)):
+                ("guard", defs["guard"]["properties"], sc.GUARD_KEYS),
+                ("budget", defs["budget"]["properties"], sc.BUDGET_KEYS),
+                ("vendored", defs["vendored"]["properties"],
+                 sc.VENDOR_KEYS),
+                ("upstream", defs["vendored"]["properties"]["upstream"]
+                 ["properties"], sc.UPSTREAM_KEYS)):
             with self.subTest(name=name):
                 self.assertEqual(set(props), keys)
 

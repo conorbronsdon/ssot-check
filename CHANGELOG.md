@@ -6,6 +6,30 @@ All notable changes to ssot-check are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- **`budget`**: simulates the load limits agent runtimes apply to instruction
+  files and lists the Markdown sections past the cut, the instructions no
+  session sees. Built-in presets for Claude Code `MEMORY.md` (200 lines or
+  25KB), Codex's `AGENTS.md` chain (32 KiB `project_doc_max_bytes`), and the
+  advisory `CLAUDE.md` (200 lines) and `SKILL.md` (500 lines) sizes. Needs no
+  manifest; a manifest `budgets:` list declares custom limits, including
+  `combine: ancestors` and advisory `level: warn`.
+- **`vendor`**: checks files copied in from another repo (skills, prompts,
+  configs) against their upstream through a manifest `vendored:` list, and
+  against an optional sha256 pin, reporting each copy as in sync, `stale`
+  (upstream moved), `edited` (changed locally), missing or unverified.
+  `local_section` excludes a local tail; `--diff`, `--print-sha` and `--fetch`
+  are supported. Newlines are normalized, so CRLF checkouts are not drift.
+- `check` runs a manifest's `budgets:` and `vendored:` entries when it declares
+  them, and a manifest may now declare only those (`facts` is no longer
+  required when either is present). The JSON schema covers both sections.
+
+### Changed
+
+- README and skill repositioned around agent instruction files: fact drift,
+  stale copied skills, and content past the load limit.
+
 ## [0.3.1] — 2026-11-24
 
 ### Security

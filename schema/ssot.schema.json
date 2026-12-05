@@ -4,7 +4,11 @@
   "title": ".ssot.yaml manifest",
   "description": "Single-source-of-truth manifest: one canonical location per fact plus every hand-copied instance. The ssot-check CLI re-implements these checks in stdlib (validate subcommand); this schema is for editors and CI YAML-linting.",
   "type": "object",
-  "required": ["facts"],
+  "anyOf": [
+    { "required": ["facts"] },
+    { "required": ["budgets"] },
+    { "required": ["vendored"] }
+  ],
   "additionalProperties": false,
   "properties": {
     "ignore_paths": {
@@ -28,6 +32,20 @@
       "type": "string",
       "description": "Regex (multiline). Files containing a match are skipped by every guard, e.g. a '**Status:** snapshot' header on point-in-time records."
     },
+    "budgets": {
+      "type": "array",
+      "description": "Load limits for agent instruction files. `budget` (and `check`, when present) simulates each limit and names the sections past it.",
+      "items": {
+        "$ref": "#/definitions/budget"
+      }
+    },
+    "vendored": {
+      "type": "array",
+      "description": "Files copied in from another repo (skills, prompts, config). `vendor` (and `check`, when present) compares each copy with its upstream and its optional sha256 pin.",
+      "items": {
+        "$ref": "#/definitions/vendored"
+      }
+    },
     "facts": {
       "type": "array",
       "minItems": 1,
@@ -35,6 +53,99 @@
     }
   },
   "definitions": {
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file"],
+      "anyOf": [
+        {
+          "required": ["max_lines"]
+        },
+        {
+          "required": ["max_bytes"]
+        }
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string",
+          "description": "Path or glob ('**/MEMORY.md'), relative to the root."
+        },
+        "max_lines": {
+          "type": ["integer", "string"],
+          "pattern": "^[1-9][0-9]*$",
+          "minimum": 1,
+          "description": "Lines loaded before the rest is dropped."
+        },
+        "max_bytes": {
+          "type": ["integer", "string"],
+          "pattern": "^[1-9][0-9]*$",
+          "minimum": 1,
+          "description": "UTF-8 bytes loaded before the rest is dropped."
+        },
+        "combine": {
+          "enum": ["none", "ancestors"],
+          "description": "ancestors: count each match together with same-named files in its parent directories, root first (Codex's AGENTS.md chain)."
+        },
+        "level": {
+          "enum": ["error", "warn"],
+          "description": "warn reports an advisory size without failing."
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "vendored": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file"],
+      "anyOf": [
+        {
+          "required": ["upstream"]
+        },
+        {
+          "required": ["sha256"]
+        }
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string",
+          "description": "The local copy."
+        },
+        "upstream": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file"],
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string",
+              "description": "A name declared under repos:."
+            }
+          }
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "description": "sha256 of the copy as last synced (newline-normalized UTF-8, above local_section)."
+        },
+        "local_section": {
+          "type": "string",
+          "description": "Marker; the copy's text from here on is local and not compared."
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
     "fact": {
       "type": "object",
       "required": ["name", "canonical"],

@@ -1,7 +1,7 @@
 ---
 name: ssot-check
 license: MIT
-description: Audit copied facts, missing SSOT pointers, and disconnected setup guides. Use for documentation drift, cross-repo ownership, orphaned handoffs, or an SSOT manifest.
+description: Audit copied facts, stale vendored skills, agent instructions past a runtime's load limit, missing SSOT pointers, and disconnected setup guides. Use for documentation drift, MEMORY.md/AGENTS.md size, copied skills, cross-repo ownership, or an SSOT manifest.
 ---
 
 # SSOT Check

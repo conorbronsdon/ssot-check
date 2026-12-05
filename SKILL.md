@@ -1,7 +1,7 @@
 ---
 name: ssot-check
-description: Audit documentation for copied-fact drift, missing SSOT pointers, and disconnected setup guides across repos. Use for stale facts, orphaned handoffs, unclear ownership, or an SSOT manifest.
-argument-hint: "[discover|check|explain <fact>|pointers]"
+description: Audit documentation and agent instruction files for copied-fact drift, stale vendored skills, content past a runtime's load limit, missing SSOT pointers, and disconnected setup guides. Use for stale facts, MEMORY.md/AGENTS.md/CLAUDE.md size, copied skills, orphaned handoffs, unclear ownership, or an SSOT manifest.
+argument-hint: "[discover|check|explain <fact>|pointers|budget|vendor]"
 ---
 
 # SSOT Check
@@ -27,6 +27,15 @@ the user's task when no mode was supplied.
   deterministically reports marked pointers (`⏳ what: \`file\``) whose
   target is MISSING or whose repo is not checked out. A clean run covers only
   that; the route, ownership and access questions remain yours.
+- **budget**: find agent instructions a runtime never loads. Run
+  `python3 "$SKILL_DIR/ssot_check.py" budget --root "$TARGET_REPO"` (no
+  manifest needed). For each file over a limit, report the sections past the
+  cut and propose moving them above it, into a linked file, or out. Over a
+  `warn` budget is advisory; say so rather than treating it as a failure.
+- **vendor**: compare copied-in files (skills, prompts, configs) with their
+  upstream, using the manifest's `vendored:` list. `stale` means upstream moved:
+  propose re-syncing. `edited` means the copy was changed locally: ask whether
+  the change belongs upstream or under a `local_section` before overwriting it.
 
 The CLI performs deterministic extraction and comparison. It does not check
 whether a reader can find a setup guide, whether a linked service works, or

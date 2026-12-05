@@ -41,7 +41,8 @@ FLOOR_TYPES = {"integer", "currency"}
 # The keys the manifest accepts at each level, as in schema/ssot.schema.json
 # (every object there sets additionalProperties: false). A misspelled key is
 # otherwise silently ignored, which turns off what it was meant to enable.
-MANIFEST_KEYS = {"facts", "guard_skip_marker", "ignore_paths", "repos"}
+MANIFEST_KEYS = {"facts", "guard_skip_marker", "ignore_paths", "repos",
+                 "budgets", "vendored"}
 REPO_KEYS = {"path"}
 FACT_KEYS = {"name", "type", "monotonic", "note", "freshness", "canonical",
              "copies", "guard"}
@@ -507,14 +508,23 @@ def validate_manifest(manifest):
                         "{path: ../name}) or empty", repos, rname)
                 repo_names.add(rname)
 
+    if manifest.get("budgets") is not None:
+        errors.extend(validate_budgets(manifest["budgets"]))
+    if manifest.get("vendored") is not None:
+        errors.extend(validate_vendored(manifest["vendored"], repo_names))
+    other_checks = manifest.get("budgets") is not None or \
+        manifest.get("vendored") is not None
+
     facts = manifest.get("facts")
     if facts is None:
-        err("missing required key 'facts'", manifest, "facts")
+        if not other_checks:
+            err("missing required key 'facts' (or 'budgets' / 'vendored')",
+                manifest, "facts")
         return errors
     if not isinstance(facts, list):
         err("'facts' must be a list", manifest, "facts")
         return errors
-    if not facts:
+    if not facts and not other_checks:
         err("'facts' is empty — nothing to check", manifest, "facts")
 
     seen_names = {}
@@ -1504,7 +1514,7 @@ def check(root, manifest, fetch=False, today=None, repo_overrides=None,
         if found and fr["status"] == "in_sync":
             fr["status"] = found[0]["kind"]
 
-    for fact in manifest["facts"]:
+    for fact in manifest.get("facts") or []:
         name = fact["name"]
         ftype = fact.get("type", "string")
         monotonic = str(fact.get("monotonic", "")).lower() == "true"
@@ -1615,7 +1625,18 @@ def check(root, manifest, fetch=False, today=None, repo_overrides=None,
     if strict:
         problems += counts["warnings"]
     exit_code = 1 if problems else 0
+    extra = {}
+    if manifest.get("vendored"):
+        extra["vendored"] = check_vendored(root, manifest, fetch=fetch,
+                                           repo_overrides=repo_overrides,
+                                           env=env)
+    if manifest.get("budgets"):
+        extra["budgets"] = check_budgets(root, manifest["budgets"],
+                                         ignore_paths)
+    for sub in extra.values():
+        exit_code = max(exit_code, sub["exit_code"])
     return {
+        **extra,
         "version": __version__,
         "generated": (today or date.today()).isoformat(),
         "root": os.path.abspath(root),
@@ -1704,7 +1725,7 @@ def _check_one_copy(root, relpath, cp, cval, ftype, monotonic, fetch,
 # --------------------------------------------------------------------------- #
 def explain(root, manifest, name, fetch=False, repo_overrides=None,
             env=None, manifest_path=None):
-    for fact in manifest["facts"]:
+    for fact in manifest.get("facts") or []:
         if fact["name"] == name:
             single = dict(manifest)
             single_fact = dict(fact)
@@ -1867,7 +1888,7 @@ def _manifest_occurrences(root, manifest):
     """
     tracked = []
     ignore_paths = manifest.get("ignore_paths") or []
-    for fact in manifest["facts"]:
+    for fact in manifest.get("facts") or []:
         ftype = fact.get("type", "string")
         locators = [(fact["canonical"]["file"], fact["canonical"])]
         for cp in fact.get("copies") or []:
@@ -1941,7 +1962,7 @@ def add_manifest_coverage(root, result, manifest):
                 resolved[identity] = facts
             occurrence["covered_by"] = list(resolved[identity])
 
-    result["manifest_facts"] = len(manifest["facts"])
+    result["manifest_facts"] = len(manifest.get("facts") or [])
     result["manifest_locators"] = len(tracked)
     return result
 
@@ -2303,6 +2324,431 @@ def pointers_exit_code(result, strict=False):
 
 
 # --------------------------------------------------------------------------- #
+# Context budgets. Agent runtimes load some instruction files only up to a
+# limit and drop the rest without telling the user. `budget` simulates each
+# limit and names the sections past the cut: those are instructions no agent
+# session will ever see.
+#
+# Built-in presets (override or extend them with a manifest `budgets:` list):
+#   claude-memory  Claude Code auto memory loads "the first 200 lines or 25KB
+#                  of MEMORY.md" (code.claude.com/docs/en/memory). 25KB is
+#                  taken as 25,000 bytes, the stricter reading.
+#   claude-md      Claude Code docs: "target under 200 lines per CLAUDE.md
+#                  file" (advisory, so a warning).
+#   codex-agents   Codex concatenates AGENTS.md from the project root down to
+#                  the working directory, joined with blank lines, and stops
+#                  adding files at project_doc_max_bytes (32 KiB default).
+#                  Checked per AGENTS.md as the chain ending at it. The global
+#                  ~/.codex/AGENTS.md also counts in a real session; it is not
+#                  in the repo, so it is not included here.
+#   skill-md       Claude Code skills docs: "Keep SKILL.md under 500 lines"
+#                  (advisory, so a warning).
+# --------------------------------------------------------------------------- #
+BUDGET_PRESETS = {
+    "claude-memory": {"file": "**/MEMORY.md", "max_lines": 200,
+                      "max_bytes": 25000, "level": "error",
+                      "note": "Claude Code auto memory: first 200 lines or "
+                              "25KB load; the rest is dropped"},
+    "claude-md": {"file": "**/CLAUDE.md", "max_lines": 200, "level": "warn",
+                  "note": "Claude Code recommends under 200 lines per "
+                          "CLAUDE.md"},
+    "codex-agents": {"file": "**/AGENTS.md", "max_bytes": 32768,
+                     "combine": "ancestors", "level": "error",
+                     "note": "Codex stops adding AGENTS.md files at "
+                             "project_doc_max_bytes (32 KiB default)"},
+    "skill-md": {"file": "**/SKILL.md", "max_lines": 500, "level": "warn",
+                 "note": "Claude Code recommends keeping SKILL.md under "
+                         "500 lines"},
+}
+BUDGET_KEYS = {"name", "file", "max_lines", "max_bytes", "combine", "level",
+               "note"}
+VALID_LEVELS = {"error", "warn"}
+VALID_COMBINE = {"none", "ancestors"}
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+# Bytes Codex puts between concatenated files ("joined with blank lines").
+_CHAIN_JOIN = "\n\n"
+
+
+def validate_budgets(budgets, line_of=lambda d, k: None):
+    errors = []
+    if not isinstance(budgets, list):
+        return ["budgets must be a list of {file, max_lines and/or max_bytes}"]
+    for i, b in enumerate(budgets):
+        where = f"budgets[{i}]"
+        if not isinstance(b, dict):
+            errors.append(f"{where}: must be a mapping")
+            continue
+        for key in b:
+            if key not in BUDGET_KEYS:
+                close = difflib.get_close_matches(str(key),
+                                                  sorted(BUDGET_KEYS), n=1)
+                hint = f" (did you mean {close[0]!r}?)" if close else ""
+                errors.append(f"{where}: unknown key {key!r}{hint}")
+        if not isinstance(b.get("file"), str) or not b.get("file"):
+            errors.append(f"{where}: 'file' (path or glob) is required")
+        if b.get("max_lines") is None and b.get("max_bytes") is None:
+            errors.append(f"{where}: give max_lines, max_bytes or both")
+        for key in ("max_lines", "max_bytes"):
+            val = b.get(key)
+            if val is not None and not re.fullmatch(r"[1-9]\d*", str(val)):
+                errors.append(f"{where}: {key} must be a positive integer")
+        lvl = b.get("level", "error")
+        if lvl not in VALID_LEVELS:
+            errors.append(f"{where}: level {lvl!r} not one of "
+                          f"{sorted(VALID_LEVELS)}")
+        comb = b.get("combine", "none")
+        if comb not in VALID_COMBINE:
+            errors.append(f"{where}: combine {comb!r} not one of "
+                          f"{sorted(VALID_COMBINE)}")
+    return errors
+
+
+def _budget_files(root, pattern, ignore_paths, files_cache):
+    if not any(ch in pattern for ch in "*?["):
+        return [pattern] if os.path.isfile(_resolve(root, pattern)) else []
+    if not files_cache:
+        files_cache.extend(_repo_files(root))
+    return sorted(f for f in files_cache
+                  if _path_glob(f, pattern)
+                  and not _matches_any_glob(f, ignore_paths))
+
+
+def _chain(root, rel, files_cache):
+    """Same-named files from the root down to rel, root first."""
+    base = PurePosixPath(rel).name
+    parts = PurePosixPath(rel).parts[:-1]
+    chain = []
+    for depth in range(len(parts) + 1):
+        cand = "/".join(parts[:depth] + (base,))
+        if cand == rel or os.path.isfile(_resolve(root, cand)):
+            chain.append(cand)
+    return chain
+
+
+def simulate_budget(segments, max_lines=None, max_bytes=None):
+    """Find where a load limit cuts. segments: [(file, text)] in load order.
+
+    Returns None when everything fits, else a dict naming the last loaded
+    line, the counts, and every Markdown heading past the cut."""
+    lines = []  # (file, lineno, text-with-newline)
+    for idx, (fname, text) in enumerate(segments):
+        if idx:
+            lines.append((None, 0, _CHAIN_JOIN))
+        for n, ln in enumerate(text.splitlines(keepends=True), 1):
+            lines.append((fname, n, ln))
+    total_bytes = sum(len(t.encode("utf-8")) for _, _, t in lines)
+    total_lines = sum(1 for f, _, _ in lines if f is not None)
+    cut = None
+    seen_lines = used = 0
+    for i, (fname, n, text) in enumerate(lines):
+        size = len(text.encode("utf-8"))
+        if fname is not None and max_lines and seen_lines + 1 > max_lines:
+            cut, why = i, f"line limit {max_lines}"
+            break
+        if max_bytes and used + size > max_bytes:
+            cut, why = i, f"byte limit {max_bytes:,}"
+            break
+        used += size
+        if fname is not None:
+            seen_lines += 1
+    if cut is None:
+        return {"total_lines": total_lines, "total_bytes": total_bytes,
+                "over": False}
+    first = next(((f, n) for f, n, _ in lines[cut:] if f is not None),
+                 (None, 0))
+    lost = []
+    in_fence = False
+    for i, (fname, n, text) in enumerate(lines):
+        if fname is None:
+            continue
+        if text.lstrip().startswith(("```", "~~~")):
+            in_fence = not in_fence
+            continue
+        if in_fence or i < cut:
+            continue
+        m = _HEADING_RE.match(text.rstrip("\r\n"))
+        if m:
+            lost.append({"file": fname, "line": n,
+                         "heading": f"{m.group(1)} {m.group(2)}"})
+    lost_lines = sum(1 for f, _, _ in lines[cut:] if f is not None)
+    return {"total_lines": total_lines, "total_bytes": total_bytes,
+            "over": True, "reason": why, "loaded_lines": seen_lines,
+            "loaded_bytes": used, "lost_lines": lost_lines,
+            "cut_file": first[0], "cut_line": first[1],
+            "lost_headings": lost}
+
+
+def check_budgets(root, budgets, ignore_paths=None):
+    files_cache = []
+    results = []
+    for b in budgets:
+        level = b.get("level", "error")
+        max_lines = int(b["max_lines"]) if b.get("max_lines") else None
+        max_bytes = int(b["max_bytes"]) if b.get("max_bytes") else None
+        label = b.get("name") or b["file"]
+        matched = _budget_files(root, b["file"], ignore_paths or [],
+                                files_cache)
+        for rel in matched:
+            chain = (_chain(root, rel, files_cache)
+                     if b.get("combine") == "ancestors" else [rel])
+            segments = []
+            unreadable = None
+            for part in chain:
+                text = _read_file(_resolve(root, part))
+                if text is None:
+                    unreadable = part
+                    break
+                if text.strip():  # Codex skips empty files
+                    segments.append((part, text))
+            if unreadable:
+                results.append({"budget": label, "file": rel,
+                                "status": "unreadable", "level": "error",
+                                "note": f"could not read {unreadable}"})
+                continue
+            sim = simulate_budget(segments, max_lines, max_bytes)
+            status = ("over" if sim["over"] and level == "error" else
+                      "warn" if sim["over"] else "ok")
+            row = {"budget": label, "file": rel, "status": status,
+                   "level": level, "chain": chain if len(chain) > 1 else None,
+                   "max_lines": max_lines, "max_bytes": max_bytes,
+                   "note": b.get("note")}
+            row.update(sim)
+            results.append(row)
+    summary = {s: sum(1 for r in results if r["status"] == s)
+               for s in ("ok", "warn", "over", "unreadable")}
+    return {"budgets": results, "summary": summary,
+            "exit_code": 1 if summary["over"] or summary["unreadable"] else 0}
+
+
+def render_budgets(result):
+    s = result["summary"]
+    _print(f"SSOT BUDGETS — {len(result['budgets'])} file(s) checked")
+    _print("")
+    for status, title in (("over", "OVER BUDGET (content is dropped)"),
+                          ("warn", "OVER RECOMMENDED SIZE (advisory)"),
+                          ("unreadable", "UNREADABLE")):
+        rows = [r for r in result["budgets"] if r["status"] == status]
+        if not rows:
+            continue
+        _print(f"{title} ({len(rows)}):")
+        for r in rows:
+            if status == "unreadable":
+                _print(f"  - {r['file']}: {r['note']}")
+                continue
+            chain = (" (chain: " + " + ".join(r["chain"]) + ")"
+                     if r.get("chain") else "")
+            _print(f"  - {r['file']}{chain} [{r['budget']}]: "
+                   f"{r['total_lines']} lines / {r['total_bytes']:,} bytes; "
+                   f"hits the {r['reason']}")
+            hard = status == "over"
+            _print(f"      {'last loaded' if hard else 'within the limit'}: "
+                   f"{r['loaded_lines']} lines / {r['loaded_bytes']:,} "
+                   f"bytes; {'cut' if hard else 'limit reached'} at "
+                   f"{r['cut_file']}:{r['cut_line']}, "
+                   f"{r['lost_lines']} line(s) past it")
+            if r["lost_headings"]:
+                _print("      sections past the "
+                       f"{'cut (never loaded)' if hard else 'limit'}:")
+                for h in r["lost_headings"][:12]:
+                    _print(f"        {h['file']}:{h['line']}  {h['heading']}")
+                more = len(r["lost_headings"]) - 12
+                if more > 0:
+                    _print(f"        ... and {more} more")
+            if r.get("note"):
+                _print(f"      ({r['note']})")
+        _print("")
+    _print(f"{s['ok']} within budget, {s['warn']} over a recommended size, "
+           f"{s['over']} over a hard limit, {s['unreadable']} unreadable.")
+
+
+# --------------------------------------------------------------------------- #
+# Vendored copies. A file copied in from another repo (a shared skill, a
+# prompt, a config) drifts two ways: upstream moves on, or someone edits the
+# local copy. `vendor` compares each copy with its upstream file, and with an
+# optional sha256 pin of the copy as last synced, so it can tell which.
+#
+#   vendored:
+#     - name: writing-skill
+#       file: skills/avoid-ai-writing/SKILL.md      # the local copy
+#       upstream: {repo: avoid-ai-writing, file: SKILL.md}  (block mapping)
+#       sha256: <hex of the copy at last sync>      # optional
+#       local_section: "<!-- local -->"             # optional
+#
+# Text is compared with newlines normalized, so a CRLF checkout on Windows is
+# not reported as drift. sha256 is taken over that same normalized UTF-8 text
+# (above local_section when set). `vendor --print-sha` prints current values.
+# --------------------------------------------------------------------------- #
+VENDOR_KEYS = {"name", "file", "upstream", "sha256", "local_section", "note"}
+UPSTREAM_KEYS = {"file", "repo"}
+
+
+def validate_vendored(vendored, repo_names=()):
+    errors = []
+    if not isinstance(vendored, list):
+        return ["vendored must be a list of {file, upstream}"]
+    seen = set()
+    for i, v in enumerate(vendored):
+        where = f"vendored[{i}]"
+        if not isinstance(v, dict):
+            errors.append(f"{where}: must be a mapping")
+            continue
+        name = v.get("name") or where
+        if name in seen:
+            errors.append(f"duplicate vendored name {name!r}")
+        seen.add(name)
+        for key in v:
+            if key not in VENDOR_KEYS:
+                close = difflib.get_close_matches(str(key),
+                                                  sorted(VENDOR_KEYS), n=1)
+                hint = f" (did you mean {close[0]!r}?)" if close else ""
+                errors.append(f"{name}: unknown key {key!r}{hint}")
+        if not isinstance(v.get("file"), str) or not v.get("file"):
+            errors.append(f"{name}: 'file' (the local copy) is required")
+        up = v.get("upstream")
+        if up is None and not v.get("sha256"):
+            errors.append(f"{name}: give 'upstream', 'sha256' or both")
+        if up is not None:
+            if not isinstance(up, dict) or not isinstance(up.get("file"),
+                                                          str):
+                errors.append(f"{name}: upstream must be a mapping with "
+                              "'file' (and optional 'repo')")
+            else:
+                for key in up:
+                    if key not in UPSTREAM_KEYS:
+                        errors.append(f"{name}.upstream: unknown key "
+                                      f"{key!r}; allowed: file, repo")
+                repo = up.get("repo")
+                if repo is not None and repo not in repo_names:
+                    errors.append(f"{name}.upstream: repo {repo!r} is not "
+                                  "declared under 'repos:'")
+        sha = v.get("sha256")
+        if sha is not None and not re.fullmatch(r"[0-9a-fA-F]{64}",
+                                                str(sha)):
+            errors.append(f"{name}: sha256 must be 64 hex characters")
+    return errors
+
+
+def _above_marker(text, marker):
+    if not marker:
+        return text
+    idx = text.find(marker)
+    return text if idx < 0 else text[:idx]
+
+
+def _sha(text):
+    import hashlib
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _diff_summary(old, new, old_label, new_label):
+    diff = list(difflib.unified_diff(old.splitlines(), new.splitlines(),
+                                     old_label, new_label, lineterm="", n=0))
+    added = sum(1 for d in diff if d.startswith("+")
+                and not d.startswith("+++"))
+    removed = sum(1 for d in diff if d.startswith("-")
+                  and not d.startswith("---"))
+    return added, removed, diff
+
+
+def check_vendored(root, manifest, fetch=False, repo_overrides=None,
+                   env=None):
+    repos = resolve_repos(root, manifest, repo_overrides, env)
+    results = []
+    for i, v in enumerate(manifest.get("vendored") or []):
+        name = v.get("name") or v["file"]
+        row = {"name": name, "file": v["file"], "status": None}
+        copy = _read_file(_resolve(root, v["file"]))
+        if copy is None:
+            row.update(status="missing", note="local copy not found")
+            results.append(row)
+            continue
+        body = _above_marker(copy, v.get("local_section"))
+        row["sha256"] = _sha(body)
+        pinned = str(v["sha256"]).lower() if v.get("sha256") else None
+        edited = pinned is not None and pinned != row["sha256"]
+        up = v.get("upstream")
+        upstream_text = None
+        if up:
+            abspath, display, cross, err = _locate(root, up["file"],
+                                                   up.get("repo"), repos)
+            row["upstream"] = display
+            if err:
+                row["source"] = f"unverified ({err})"
+            elif cross and up.get("repo"):
+                upstream_text, row["source"] = _read_cross_repo(abspath,
+                                                                fetch)
+            else:
+                upstream_text = _read_file(abspath)
+                row["source"] = "local"
+            if upstream_text is None and not err and \
+                    not str(row["source"]).startswith("unverified"):
+                row["source"] = f"unverified ({display} not readable)"
+        if upstream_text is not None:
+            matches = body == upstream_text
+            row["upstream_sha256"] = _sha(upstream_text)
+            if matches:
+                row["status"] = "edited" if edited else "in_sync"
+                if edited:
+                    row["note"] = ("copy matches upstream but not its "
+                                   "sha256 pin; update the pin")
+            else:
+                added, removed, diff = _diff_summary(
+                    body, upstream_text, v["file"], row["upstream"])
+                row["diff"] = diff
+                row["added"], row["removed"] = added, removed
+                row["status"] = "edited" if edited else "stale"
+                row["note"] = (
+                    "local copy was edited since it was pinned"
+                    if edited else
+                    "upstream changed since this copy was taken")
+        elif up:
+            row["status"] = "unverified"
+        else:  # pin only, no upstream to compare
+            row["status"] = "edited" if edited else "in_sync"
+            if edited:
+                row["note"] = "local copy no longer matches its sha256 pin"
+        results.append(row)
+    summary = {s: sum(1 for r in results if r["status"] == s)
+               for s in ("in_sync", "stale", "edited", "missing",
+                         "unverified")}
+    bad = summary["stale"] + summary["edited"] + summary["missing"] + \
+        summary["unverified"]
+    return {"vendored": results, "summary": summary,
+            "exit_code": 1 if bad else 0}
+
+
+def render_vendored(result, show_diff=False):
+    s = result["summary"]
+    _print(f"SSOT VENDORED — {len(result['vendored'])} copied file(s)")
+    _print("")
+    for status, title in (("stale", "STALE (upstream moved)"),
+                          ("edited", "EDITED LOCALLY"),
+                          ("missing", "MISSING"),
+                          ("unverified", "UNVERIFIED")):
+        rows = [r for r in result["vendored"] if r["status"] == status]
+        if not rows:
+            continue
+        _print(f"{title} ({len(rows)}):")
+        for r in rows:
+            up = f" vs {r['upstream']}" if r.get("upstream") else ""
+            delta = (f" (+{r['added']}/-{r['removed']} lines)"
+                     if "added" in r else "")
+            src = f" [{r['source']}]" if r.get("source") else ""
+            _print(f"  - {r['name']}: {r['file']}{up}{delta}{src}")
+            if r.get("note"):
+                _print(f"      {r['note']}")
+            if show_diff and r.get("diff"):
+                for d in r["diff"][:40]:
+                    _print(f"      {d}")
+                if len(r["diff"]) > 40:
+                    _print(f"      ... {len(r['diff']) - 40} more diff lines")
+        _print("")
+    _print(f"{s['in_sync']} in sync, {s['stale']} stale, {s['edited']} "
+           f"edited locally, {s['missing']} missing, {s['unverified']} "
+           "unverified.")
+
+
+# --------------------------------------------------------------------------- #
 # Reporting (human-readable)
 # --------------------------------------------------------------------------- #
 def _print(*a):
@@ -2454,6 +2900,12 @@ def render_check(result):
     if s.get("warnings"):
         parts.append(f"{s['warnings']} ambiguous")
     _print(", ".join(parts) + ".")
+    if result.get("vendored"):
+        _print("")
+        render_vendored(result["vendored"])
+    if result.get("budgets"):
+        _print("")
+        render_budgets(result["budgets"])
 
 
 def render_explain(result, name):
@@ -2917,7 +3369,7 @@ def plan_fixes(root, manifest, result):
     ignore_paths = manifest.get("ignore_paths") or []
     by_name = {f["name"]: f for f in result["facts"]}
     edits, refusals = {}, []
-    for fact in manifest["facts"]:
+    for fact in manifest.get("facts") or []:
         fr = by_name.get(fact["name"])
         if not fr:
             continue
@@ -3188,6 +3640,83 @@ def cmd_pointers(args):
     return pointers_exit_code(result, strict=args.strict)
 
 
+def _optional_manifest(args):
+    """Load -f, or <root>/.ssot.yaml when present. Returns (manifest, path)
+    or raises ManifestError. A missing default manifest is not an error."""
+    mpath = args.manifest
+    if mpath is None:
+        cand = os.path.join(args.root or ".", ".ssot.yaml")
+        mpath = cand if os.path.isfile(cand) else None
+    if mpath is None:
+        return None, None
+    manifest = load_manifest(mpath)
+    errors = validate_manifest(manifest)
+    if errors:
+        raise ManifestError(f"manifest invalid; run validate ({errors[0]})")
+    return manifest, mpath
+
+
+def cmd_budget(args):
+    try:
+        manifest, mpath = _optional_manifest(args)
+    except ManifestError as exc:
+        return _fail_config(str(exc))
+    root = args.root or (os.path.dirname(os.path.abspath(mpath)) if mpath
+                         else ".")
+    budgets = []
+    presets = []
+    for item in args.preset or []:
+        presets.extend(x.strip() for x in item.split(",") if x.strip())
+    if "all" in presets:
+        presets = list(BUDGET_PRESETS)
+    for name in presets:
+        if name not in BUDGET_PRESETS:
+            return _fail_config(f"--preset: unknown preset {name!r}; one of "
+                                f"{', '.join(sorted(BUDGET_PRESETS))}, all")
+        budgets.append(dict(BUDGET_PRESETS[name], name=name))
+    declared = (manifest or {}).get("budgets") or []
+    budgets.extend(declared)
+    if not budgets:
+        budgets = [dict(b, name=n) for n, b in BUDGET_PRESETS.items()]
+    ignore = list((manifest or {}).get("ignore_paths") or []) + \
+        list(args.ignore or [])
+    result = check_budgets(root, budgets, ignore)
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        render_budgets(result)
+    return result["exit_code"]
+
+
+def cmd_vendor(args):
+    try:
+        manifest = load_manifest(args.manifest)
+    except ManifestError as exc:
+        return _fail_config(f"{args.manifest}: {exc}")
+    errors = validate_manifest(manifest)
+    if errors:
+        return _fail_config(f"manifest invalid; run validate ({errors[0]})")
+    if not manifest.get("vendored"):
+        return _fail_config(f"{args.manifest}: no 'vendored:' entries")
+    root = args.root or os.path.dirname(os.path.abspath(args.manifest))
+    try:
+        overrides = _repo_overrides(args, manifest)
+    except ManifestError as exc:
+        return _fail_config(str(exc))
+    result = check_vendored(root, manifest, fetch=args.fetch,
+                            repo_overrides=overrides)
+    if args.print_sha:
+        for r in result["vendored"]:
+            print(f"{r['name']}\t{r.get('sha256') or '-'}\t"
+                  f"upstream {r.get('upstream_sha256') or '-'}")
+        return 0
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        render_vendored(result, show_diff=args.diff)
+    return result["exit_code"]
+
+
 def _add_repo(sp):
     sp.add_argument("--repo", action="append", metavar="NAME=PATH",
                     help="where a named repo (manifest 'repos:') is checked "
@@ -3304,6 +3833,41 @@ def build_parser():
     pt.add_argument("--json", action="store_true",
                     help="machine-readable output")
     pt.set_defaults(func=cmd_pointers)
+
+    bg = sub.add_parser("budget",
+                        help="simulate agent runtimes' load limits and name "
+                             "the sections they never see")
+    bg.add_argument("--root", default=None,
+                    help="tree to scan (default: the manifest's directory, "
+                         "or .)")
+    bg.add_argument("-f", "--manifest", default=None,
+                    help="manifest whose 'budgets:' and ignore_paths apply "
+                         "(default: <root>/.ssot.yaml when present)")
+    bg.add_argument("--preset", action="append",
+                    help="built-in limit to apply: "
+                         f"{', '.join(BUDGET_PRESETS)} or all; repeatable "
+                         "or comma-separated. Default: the manifest's "
+                         "budgets, or every preset when it declares none")
+    bg.add_argument("--ignore", action="append",
+                    help="glob to skip; repeatable")
+    bg.add_argument("--json", action="store_true",
+                    help="machine-readable output")
+    bg.set_defaults(func=cmd_budget)
+
+    vd = sub.add_parser("vendor",
+                        help="check copied-in files (skills, prompts) "
+                             "against their upstream")
+    add_common(vd)
+    vd.add_argument("--diff", action="store_true",
+                    help="show the diff for stale or edited copies")
+    vd.add_argument("--print-sha", action="store_true",
+                    help="print each copy's current sha256 (for the pin) "
+                         "and exit 0")
+    vd.add_argument("--json", action="store_true",
+                    help="machine-readable output")
+    _add_fetch(vd)
+    _add_repo(vd)
+    vd.set_defaults(func=cmd_vendor)
     return p
 
 
@@ -3314,7 +3878,7 @@ def main(argv=None):
     # owned by the top-level parser and must not be swept into the default
     # subcommand — doing so routed `--version` to `check`, which rejected it.
     known = {"check", "validate", "discover", "explain", "fix", "fleet",
-             "pointers"}
+             "pointers", "budget", "vendor"}
     global_opts = {"-h", "--help", "--version"}
     if argv and argv[0] in global_opts:
         pass

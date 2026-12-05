@@ -1,16 +1,57 @@
 # ssot-check
 
-**Single-source-of-truth drift auditor for documentation-heavy repos.**
+**Keep the files your agents read true: no drifted facts, no stale copied
+skills, no instructions past the load limit.**
 
 <p align="center">
   <img src="docs/demo.gif" width="820"
        alt="Terminal demo: ssot-check reports IN SYNC for a price fact shared across two files (exit 0), then after the landing-page copy is edited to a different price it reports DRIFTED with exact locations pricing.md:3 versus landing.md:3 and exits 1." />
 </p>
 
-A deterministic, dependency-free CLI (plus a skill wrapper, a pre-commit hook,
-and a GitHub Action) that catches facts hand-copied across files and gone stale.
+Agents act on what they read: `AGENTS.md`, `CLAUDE.md`, skills, memory files
+and the docs those point to. When one of those files goes stale, the agent
+doesn't throw an error. It follows the wrong rule, quotes the old number, or
+never sees the section that mattered. ssot-check is a deterministic,
+dependency-free CLI (plus an agent skill, a pre-commit hook and a GitHub
+Action) that catches three kinds of silent rot:
 
-## The problem
+| Rot | What goes wrong | Command |
+|-----|-----------------|---------|
+| **Fact drift** | A price, version, count or path is copied into five files; one changes and the others don't | [`check`](#quickstart) |
+| **Stale copied skills** | A skill or prompt copied in from another repo falls behind its upstream, or gets edited locally | [`vendor`](#vendored-copies) |
+| **Instructions past the load limit** | A runtime loads only the first part of a file, so the rest silently never reaches the agent | [`budget`](#budgets) |
+
+Linters for agent files already catch broken links and oversized files. What
+they don't check is whether the *content* is still true against a source you
+declared, or whether a copied skill still matches where it came from. That is
+what this does, with exact `file:line` locations and no fuzzy matching. It
+works on any documentation-heavy repo; agent instructions are where silent
+drift costs the most.
+
+### Try it in ten seconds (no setup)
+
+```bash
+curl -sO https://raw.githubusercontent.com/conorbronsdon/ssot-check/main/ssot_check.py
+python3 ssot_check.py budget --root .
+```
+
+```
+SSOT BUDGETS — 2 file(s) checked
+
+OVER BUDGET (content is dropped) (1):
+  - memory/MEMORY.md [claude-memory]: 206 lines / 12,724 bytes; hits the line limit 200
+      last loaded: 200 lines / 12,598 bytes; cut at memory/MEMORY.md:201, 6 line(s) past it
+      sections past the cut (never loaded):
+        memory/MEMORY.md:205  ## Security
+      (Claude Code auto memory: first 200 lines or 25KB load; the rest is dropped)
+
+1 within budget, 0 over a recommended size, 1 over a hard limit, 0 unreadable.
+```
+
+Every agent session in that repo starts without its security rules, and
+nothing says so.
+
+## The problem: fact drift
 
 Docs repeat facts. A price lives in `pricing.md`, then gets hand-copied into a
 media kit, a landing page, and a README. Someone updates the price in one place.
@@ -62,7 +103,12 @@ python3 ssot_check.py <command> [options]
   fix        rewrite drifted local copies from the canonical (diff; --write applies)
   fleet      check several repos, one combined report and exit code
   pointers   check that every pointer marker's target file exists
+  budget     simulate agent runtimes' load limits; name the sections cut off
+  vendor     check copied-in files (skills, prompts) against their upstream
 ```
+
+`check` also runs the manifest's `budgets:` and `vendored:` entries when it
+declares any, so one CI step covers all three.
 
 Common options (`check`, `validate`, `explain`):
 
@@ -548,6 +594,89 @@ which are a link checker's job. When the root has a `.ssot.yaml`, its
 `ignore_paths` and `guard_skip_marker` apply; `--ignore` and `--skip-marker`
 add to them. Only Markdown, text and reST files are scanned unless you pass
 `--path`. `--json` gives machine-readable output.
+
+## Budgets
+
+Several agent runtimes load an instruction file only up to a limit and drop the
+rest without telling the user. `budget` simulates each limit and lists the
+Markdown sections past the cut. It needs no manifest:
+
+```bash
+python3 ssot_check.py budget --root .                      # every preset
+python3 ssot_check.py budget --preset claude-memory --root ~/.claude/projects/my-repo/memory
+```
+
+| Preset | Files | Limit | Level | Source |
+|--------|-------|-------|-------|--------|
+| `claude-memory` | `**/MEMORY.md` | 200 lines or 25,000 bytes, whichever comes first | error | Claude Code [memory docs](https://code.claude.com/docs/en/memory): "the first 200 lines or 25KB of MEMORY.md" load |
+| `codex-agents` | `**/AGENTS.md` | 32,768 bytes for the chain of `AGENTS.md` files from the root down to each one, joined with blank lines | error | Codex [AGENTS.md guide](https://developers.openai.com/codex/guides/agents-md): `project_doc_max_bytes`, 32 KiB by default |
+| `claude-md` | `**/CLAUDE.md` | 200 lines | warn | Claude Code docs: "target under 200 lines per CLAUDE.md file" |
+| `skill-md` | `**/SKILL.md` | 500 lines | warn | Claude Code skills docs: keep SKILL.md under 500 lines |
+
+`error` budgets fail the run (exit `1`); `warn` budgets are recommendations, so
+they are reported and exit `0`. "25KB" is read as 25,000 bytes, the stricter
+reading. Bytes are UTF-8 bytes, not characters. Codex also loads a global
+`~/.codex/AGENTS.md` ahead of the repo's files, which a repo scan cannot see,
+and lets `AGENTS.override.md` replace `AGENTS.md` in a directory; size your
+budget with headroom if you use either. Runtimes change these limits: when one
+moves, declare your own instead of waiting for a release.
+
+Declare budgets in the manifest to replace the presets (or add `--preset` to
+combine them):
+
+```yaml
+budgets:
+  - name: team-memory
+    file: "**/MEMORY.md"      # path or glob
+    max_lines: 200
+    max_bytes: 25000
+  - file: AGENTS.md
+    max_bytes: 65536          # you raised project_doc_max_bytes
+    combine: ancestors        # count parent directories' AGENTS.md too
+  - file: "docs/agents/*.md"
+    max_lines: 300
+    level: warn               # report, don't fail
+```
+
+Empty files are skipped in a chain, as Codex skips them. Headings inside fenced
+code blocks are not reported as sections.
+
+## Vendored copies
+
+Shared skills, prompts and configs get copied between repos. A copy goes stale
+two ways: upstream moves on, or someone edits the copy. `vendor` compares each
+copy with its upstream file and, when you pin one, with the sha256 of the copy
+as you last synced it, so it can tell you which happened:
+
+```yaml
+repos:
+  writing-skills:
+    path: ../writing-skills     # resolved like any named repo
+vendored:
+  - name: style-skill
+    file: .claude/skills/style/SKILL.md
+    upstream:
+      repo: writing-skills
+      file: SKILL.md
+    sha256: 3f1c...             # optional: the copy as last synced
+    local_section: "<!-- local -->"   # optional: compare only what's above it
+```
+
+| Status | Meaning |
+|--------|---------|
+| `in_sync` | Matches upstream (and its pin) |
+| `stale` | Upstream changed since the copy was taken |
+| `edited` | The copy no longer matches its pin: someone edited it locally |
+| `missing` | The local copy is gone |
+| `unverified` | The upstream repo or file could not be read |
+
+Every status but `in_sync` exits `1`. `--diff` prints the difference,
+`--print-sha` prints each copy's current hash for the pin, and `--fetch`
+compares against the upstream's remote-tracking ref instead of its working tree,
+as for [cross-repo copies](#cross-repo-copies-never-edited---fetch-is-the-one-write).
+Upstream can also be a file in the same repo: omit `repo`. Line endings are
+normalized before comparing and hashing, so a CRLF checkout on Windows is not
+drift. `vendor` never edits a copy.
 
 ## Skill wrapper
 
