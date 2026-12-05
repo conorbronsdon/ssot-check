@@ -1,5 +1,5 @@
 name: "context-drift"
-description: "Audit single-source-of-truth drift: verify every hand-copied fact still matches its canonical value."
+description: "Keep the files your agents read true: copied-fact drift, stale vendored skills, and instruction files past a runtime's load limit."
 branding:
   icon: "check-circle"
   color: "blue"

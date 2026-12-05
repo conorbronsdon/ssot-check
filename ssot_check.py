@@ -2850,7 +2850,7 @@ def check_vendored(root, manifest, fetch=False, repo_overrides=None,
             row["upstream"] = display
             if err:
                 row["source"] = f"unverified ({err})"
-            elif cross and up.get("repo"):
+            elif cross:
                 upstream_text, row["source"] = _read_cross_repo(abspath,
                                                                 fetch)
             else:

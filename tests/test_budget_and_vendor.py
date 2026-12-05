@@ -402,6 +402,20 @@ class VendorTests(unittest.TestCase):
         code, row = self.vendor()
         self.assertEqual((code, row["status"]), (1, "unverified"))
 
+    def test_sibling_path_upstream_uses_cross_repo_read(self):
+        # An upstream given as a sibling path (no `repo:`) is a cross-repo
+        # read like a named repo, so --fetch applies to it too.
+        write(os.path.join(self.root, "skills", "SKILL.md"),
+              "# Skill\nv2 rules\n")
+        write(os.path.join(self.root, ".ssot.yaml"),
+              "vendored:\n  - name: skill\n    file: skills/SKILL.md\n"
+              "    upstream:\n      file: ../upstream/SKILL.md\n")
+        code, out = run(["vendor", "-f", os.path.join(self.root, ".ssot.yaml"),
+                         "--fetch", "--json"])
+        row = json.loads(out)["vendored"][0]
+        self.assertEqual((code, row["status"]), (0, "in_sync"))
+        self.assertEqual(row["source"], "local (not a git repo)")
+
     def test_check_runs_vendored_and_budgets(self):
         write(os.path.join(self.root, "skills", "SKILL.md"),
               "# Skill\nv1 rules\n")
