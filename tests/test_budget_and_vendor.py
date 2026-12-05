@@ -235,6 +235,7 @@ class OnDemandTests(unittest.TestCase):
     def test_root_claude_md_and_unscoped_root_rule_are_not_on_demand(self):
         big = "x" * 50000 + "\n"
         write(os.path.join(self.root, "CLAUDE.md"), big)
+        write(os.path.join(self.root, ".claude", "CLAUDE.md"), big)
         write(os.path.join(self.root, ".claude", "rules", "style.md"), big)
         code, rows = self.files()
         self.assertEqual((code, rows), (0, {}))
