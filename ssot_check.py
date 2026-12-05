@@ -2504,10 +2504,11 @@ def _ondemand(rel, text):
     """Claude Code loads these on demand, under its per-file character cap:
     CLAUDE.md / CLAUDE.local.md below the root, any rules file below the
     root's own .claude/rules/, and root rules with a `paths:` frontmatter
-    key. The root CLAUDE.md and unscoped root rules load at launch."""
+    key. The root CLAUDE.md (./CLAUDE.md or ./.claude/CLAUDE.md) and
+    unscoped root rules load at launch."""
     parts = PurePosixPath(rel).parts
     if parts[-1] in ("CLAUDE.md", "CLAUDE.local.md"):
-        return len(parts) > 1
+        return len(parts) > 1 and parts != (".claude", "CLAUDE.md")
     if parts[:2] == (".claude", "rules"):
         return any(re.match(r"^paths\s*:", ln)
                    for ln in _frontmatter(text))
