@@ -1,22 +1,70 @@
-# ssot-check
+# context-drift
 
-**Single-source-of-truth drift auditor for documentation-heavy repos.**
+*Formerly `ssot-check`. The CLI file (`ssot_check.py`), the `.ssot.yaml`
+manifest, the `SSOT_*` environment variables and the `ssot-check` pre-commit
+hook ids keep their names, so existing setups work unchanged; the old
+repository URL redirects here.*
+
+**Keep the files your agents read true: no drifted facts, no stale copied
+skills, no instructions past the load limit.**
 
 <p align="center">
   <img src="docs/demo.gif" width="820"
-       alt="Terminal demo: ssot-check reports IN SYNC for a price fact shared across two files (exit 0), then after the landing-page copy is edited to a different price it reports DRIFTED with exact locations pricing.md:3 versus landing.md:3 and exits 1." />
+       alt="Terminal demo: context-drift budget reports that memory/MEMORY.md is 206 lines, over Claude Code's 200-line load limit, and that its '## Security' section at line 205 is never loaded. Then ssot-check vendor --diff reports a copied writing skill as stale: upstream added the rule 'Never use leverage as a verb', and the command exits 1." />
 </p>
 
-A deterministic, dependency-free CLI (plus a skill wrapper, a pre-commit hook,
-and a GitHub Action) that catches facts hand-copied across files and gone stale.
+Agents act on what they read: `AGENTS.md`, `CLAUDE.md`, skills, memory files
+and the docs those point to. When one of those files goes stale, the agent
+doesn't throw an error. It follows the wrong rule, quotes the old number, or
+never sees the section that mattered. context-drift is a deterministic,
+dependency-free CLI (plus an agent skill, a pre-commit hook and a GitHub
+Action) that catches three kinds of silent rot:
 
-## The problem
+| Rot | What goes wrong | Command |
+|-----|-----------------|---------|
+| **Fact drift** | A price, version, count or path is copied into five files; one changes and the others don't | [`check`](#quickstart) |
+| **Stale copied skills** | A skill or prompt copied in from another repo falls behind its upstream, or gets edited locally | [`vendor`](#vendored-copies) |
+| **Instructions past the load limit** | A runtime loads only the first part of a file, so the rest silently never reaches the agent | [`budget`](#budgets) |
+
+Linters for agent files already catch broken links and oversized files. What
+they don't check is whether the *content* is still true against a source you
+declared, or whether a copied skill still matches where it came from. That is
+what this does, with exact `file:line` locations and no fuzzy matching. It
+works on any documentation-heavy repo; agent instructions are where silent
+drift costs the most.
+
+### Try it in ten seconds (no setup)
+
+```bash
+curl -sO https://raw.githubusercontent.com/conorbronsdon/context-drift/main/ssot_check.py
+python3 ssot_check.py budget --root .
+```
+
+```
+SSOT BUDGETS — 2 file(s) checked
+
+OVER BUDGET (content is dropped) (1):
+  - memory/MEMORY.md [claude-memory]: 206 lines / 12,724 bytes; hits the line limit 200
+      last loaded: 200 lines / 12,598 bytes; cut at memory/MEMORY.md:201, 6 line(s) past it
+      sections past the cut (never loaded):
+        memory/MEMORY.md:205  ## Security
+      (Claude Code auto memory: first 200 lines or 25KB load; the rest is dropped)
+
+1 within budget, 0 over a recommended size, 1 over a hard limit, 0 unreadable.
+```
+
+Every agent session in that repo starts without its security rules. Claude
+Code warns Claude when *Claude's own* write pushes `MEMORY.md` over the limit;
+an index edited by hand, by a script or by another agent gets no warning until
+the next session quietly drops the tail.
+
+## The problem: fact drift
 
 Docs repeat facts. A price lives in `pricing.md`, then gets hand-copied into a
 media kit, a landing page, and a README. Someone updates the price in one place.
 The copies drift — and nobody notices until a customer does.
 
-`ssot-check` records where each fact's canonical value lives in a `.ssot.yaml`
+`context-drift` records where each fact's canonical value lives in a `.ssot.yaml`
 manifest, then verifies every copy against it on each run. One canonical,
 everything else is a copy. Drift is reported with exact `file:line` locations and
 a proposed value — never a silent edit.
@@ -62,7 +110,12 @@ python3 ssot_check.py <command> [options]
   fix        rewrite drifted local copies from the canonical (diff; --write applies)
   fleet      check several repos, one combined report and exit code
   pointers   check that every pointer marker's target file exists
+  budget     simulate agent runtimes' load limits; name the sections cut off
+  vendor     check copied-in files (skills, prompts) against their upstream
 ```
+
+`check` also runs the manifest's `budgets:` and `vendored:` entries when it
+declares any, so one CI step covers all three.
 
 Common options (`check`, `validate`, `explain`):
 
@@ -377,7 +430,7 @@ Windows form, on any OS) are not allowed in a named repo's `file`.
 A copy — or the canonical — may live in another repo, named with `repo:` (see
 above) or reached by a path that escapes the repo root
 (`../marketing-site/pricing.html`) or an absolute path. Prefer `repo:`; raw
-relative paths still work. These are never edited. `ssot-check` reports drift in a sibling repo; it never fixes it.
+relative paths still work. These are never edited. `context-drift` reports drift in a sibling repo; it never fixes it.
 
 **By default**, the sibling's working-tree file is read and nothing in that repo
 is touched — no network call, no git command that writes. The report identifies
@@ -386,13 +439,13 @@ non-default branch or has uncommitted changes. This prevents a parked feature
 branch from masquerading as the state of the repository.
 
 The sibling's own git configuration is not trusted. Every git command
-ssot-check runs ignores the system config, turns off fsmonitor, hooks and
+context-drift runs ignores the system config, turns off fsmonitor, hooks and
 automatic maintenance, and blanks any filter or diff driver the repo defines, so
 the repo's config cannot make a read run a command. With its clean filters off, a file
 those filters handle (git-lfs, say) can look modified when it is not, so a
 checkout whose only changes are to such files is labelled "possibly dirty".
 
-**With `--fetch`**, and if the sibling is a git repo, `ssot-check` runs
+**With `--fetch`**, and if the sibling is a git repo, `context-drift` runs
 `git fetch` there and compares against its remote-tracking ref
 (`branch@{upstream}`, else `origin/HEAD`) via `git show`. Be clear about the
 cost, because it is the tool's entire write surface:
@@ -419,7 +472,7 @@ unreadable, or the sibling has no remote-tracking ref — the fact is reported
 
 ## YAML subset — what the parser supports
 
-`ssot-check` has no third-party dependencies, so it ships a small, tested parser
+`context-drift` has no third-party dependencies, so it ships a small, tested parser
 for a **subset** of YAML — enough for the manifest, not a general YAML loader.
 
 **Supported:** block mappings (`key: value`), block sequences (`- item`) of
@@ -549,6 +602,112 @@ which are a link checker's job. When the root has a `.ssot.yaml`, its
 add to them. Only Markdown, text and reST files are scanned unless you pass
 `--path`. `--json` gives machine-readable output.
 
+## Budgets
+
+Agent runtimes load several kinds of instruction file only up to a limit and
+drop or defer the rest. `budget` simulates each limit and lists the Markdown
+sections past the cut. It needs no manifest:
+
+```bash
+python3 ssot_check.py budget --root .                      # every preset
+python3 ssot_check.py budget --preset claude-memory --root ~/.claude/projects/my-repo/memory
+```
+
+Each preset quotes its runtime's documentation (checked 2026-12-05):
+
+| Preset | Files | Limit | Level | Source |
+|--------|-------|-------|-------|--------|
+| `claude-memory` | `**/MEMORY.md` | 200 lines or 25,000 bytes, whichever comes first | error | [Claude Code memory](https://code.claude.com/docs/en/memory): "the first 200 lines or 25KB of `MEMORY.md`, whichever comes first, load at session start" |
+| `claude-ondemand` | `CLAUDE.md` and `CLAUDE.local.md` below the root; `.claude/rules/` files below the root; root rules with `paths:` frontmatter | 40,000 characters | error | [Same page](https://code.claude.com/docs/en/memory#claude-ignores-the-end-of-my-subdirectory-claude-md): over the per-file limit, "Claude receives only the start of it" (40,000 characters on a 200K context window) |
+| `codex-agents` | `AGENTS.md`, `AGENTS.override.md` | 32,768 bytes for the chain from the root down, one file per directory, joined with blank lines | error | [Codex AGENTS.md guide](https://learn.chatgpt.com/docs/agent-configuration/agents-md): Codex "stops adding files once the combined size reaches the limit defined by `project_doc_max_bytes` (32 KiB by default)" |
+| `skill-description` | `**/SKILL.md` frontmatter | 1,536 characters of `description` + `when_to_use` | error | [Claude Code skills](https://code.claude.com/docs/en/skills): "the combined `description` and `when_to_use` text is truncated at 1,536 characters in the skill listing" |
+| `claude-md` | `**/CLAUDE.md` | 200 lines | warn | Claude Code memory docs: "target under 200 lines per CLAUDE.md file" |
+| `skill-md` | `**/SKILL.md` | 500 lines | warn | Claude Code skills docs: "Keep `SKILL.md` under 500 lines" |
+
+`error` budgets fail the run (exit `1`); `warn` budgets are recommendations, so
+they are reported and exit `0`. Details the simulation follows:
+
+- **Units.** "25KB" is read as 25,000 bytes, the stricter reading. Bytes are
+  UTF-8 bytes; the on-demand and skill-description limits count characters.
+- **Claude on-demand files.** The root `CLAUDE.md` and unscoped root rules load
+  at launch and are not under the 40,000-character cap; everything the preset
+  checks loads when Claude touches a file in that directory. Files pulled in
+  with `@path` imports are not followed. On a 1M context window the cap is
+  larger (150,000–200,000 characters by model), so 40,000 is the conservative
+  setting.
+- **Codex.** In each directory Codex uses `AGENTS.override.md` if it is
+  non-empty, otherwise `AGENTS.md`, and skips empty files. It also loads a
+  global `~/.codex/AGENTS.md` (or override) first, which a repo scan cannot
+  see: leave headroom if you use one. Custom `project_doc_fallback_filenames`
+  are not modeled; declare a budget for them.
+- **Skill descriptions.** `when_to_use` is appended to `description`; one
+  separating space is counted. The report shows the text that is cut off.
+
+Runtimes change these limits. When one moves, declare your own budget instead
+of waiting for a release.
+
+Declare budgets in the manifest to replace the presets (or add `--preset` to
+combine them):
+
+```yaml
+budgets:
+  - name: team-memory
+    file: "**/MEMORY.md"      # path or glob
+    max_lines: 200
+    max_bytes: 25000
+  - file:
+      - AGENTS.md
+      - AGENTS.override.md
+    max_bytes: 65536          # you raised project_doc_max_bytes
+    combine: codex            # Codex's chain from the root down
+  - file: "docs/agents/*.md"
+    max_lines: 300
+    level: warn               # report, don't fail
+```
+
+`file` takes a path, a glob or a list of them; `exclude` drops matches;
+`max_chars` counts characters; `combine: ancestors` counts same-named files in
+parent directories. `part: skill-description` measures a SKILL.md's frontmatter
+`description` + `when_to_use` instead of the file. Headings inside fenced code
+blocks are not reported as sections.
+
+## Vendored copies
+
+Shared skills, prompts and configs get copied between repos. A copy goes stale
+two ways: upstream moves on, or someone edits the copy. `vendor` compares each
+copy with its upstream file and, when you pin one, with the sha256 of the copy
+as you last synced it, so it can tell you which happened:
+
+```yaml
+repos:
+  writing-skills:
+    path: ../writing-skills     # resolved like any named repo
+vendored:
+  - name: style-skill
+    file: .claude/skills/style/SKILL.md
+    upstream:
+      repo: writing-skills
+      file: SKILL.md
+    sha256: 3f1c...             # optional: the copy as last synced
+    local_section: "<!-- local -->"   # optional: compare only what's above it
+```
+
+| Status | Meaning |
+|--------|---------|
+| `in_sync` | Matches upstream (and its pin) |
+| `stale` | Upstream changed since the copy was taken |
+| `edited` | The copy no longer matches its pin: someone edited it locally |
+| `missing` | The local copy is gone |
+| `unverified` | The upstream repo or file could not be read |
+
+Every status but `in_sync` exits `1`. `--diff` prints the difference,
+`--print-sha` prints each copy's current hash for the pin, and `--fetch`
+compares against the upstream's remote-tracking ref instead of its working tree,
+as for [cross-repo copies](#cross-repo-copies-never-edited---fetch-is-the-one-write).
+Upstream can also be a file in the same repo: omit `repo`. Line endings are
+normalized before comparing and hashing, so a CRLF checkout on Windows is not
+drift. `vendor` never edits a copy.
+
 ## Skill wrapper
 
 [`SKILL.md`](SKILL.md) is a thin, model-invocable [agent skill](https://code.claude.com/docs/en/skills)
@@ -579,14 +738,15 @@ repository's `.pre-commit-config.yaml`:
 
 ```yaml
 repos:
-  - repo: https://github.com/conorbronsdon/ssot-check
+  - repo: https://github.com/conorbronsdon/context-drift
     rev: v0.3.1
     hooks:
       - id: ssot-check            # check, on every commit
       - id: ssot-check-validate   # validate, when .ssot.yaml changes
+      # `context-drift` and `context-drift-validate` are aliases of these ids.
 ```
 
-Both hooks run the stdlib script directly; nothing is installed. `ssot-check`
+Both hooks run the stdlib script directly; nothing is installed. `context-drift`
 runs on every commit, because drift can come from any file. Pass extra
 options with `args:`, for example `args: [--repo, site=../site]`.
 The hooks ship from v0.2.0. They run `ssot_check.py` through its
@@ -615,7 +775,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: conorbronsdon/ssot-check@v0.3.1
+      - uses: conorbronsdon/context-drift@v0.3.1
         with:
           manifest: .ssot.yaml   # optional (default)
           discover: warn         # optional; off (default) or warn
@@ -683,8 +843,8 @@ The repository root is also a Claude Code plugin, with its manifest in
 holds a single-plugin marketplace, so you can install it from Claude Code:
 
 ```
-/plugin marketplace add conorbronsdon/ssot-check
-/plugin install ssot-check@ssot-check
+/plugin marketplace add conorbronsdon/context-drift
+/plugin install context-drift@context-drift
 ```
 
 The plugin installs the whole repository and exposes the `skills/` adapter,

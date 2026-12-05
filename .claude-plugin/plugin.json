@@ -1,17 +1,21 @@
 {
-  "name": "ssot-check",
+  "name": "context-drift",
   "version": "0.3.1",
-  "description": "Find duplicated facts and report documentation drift against a curated source-of-truth manifest.",
+  "description": "Keep the files agents read true: copied-fact drift, stale vendored skills, and instructions past a runtime's load limit, checked against a curated manifest.",
   "author": {
     "name": "Conor Bronsdon",
     "url": "https://github.com/conorbronsdon"
   },
-  "homepage": "https://github.com/conorbronsdon/ssot-check",
-  "repository": "https://github.com/conorbronsdon/ssot-check",
+  "homepage": "https://github.com/conorbronsdon/context-drift",
+  "repository": "https://github.com/conorbronsdon/context-drift",
   "license": "MIT",
   "keywords": [
+    "context-drift",
     "ssot-check",
     "documentation",
+    "agents-md",
+    "claude-md",
+    "agent-skills",
     "drift",
     "single-source-of-truth"
   ]

@@ -1,17 +1,17 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
-  "name": "ssot-check",
-  "description": "SSOT Check: find duplicated facts and documentation drift.",
+  "name": "context-drift",
+  "description": "Context Drift: keep the files agents read true.",
   "owner": {
     "name": "Conor Bronsdon"
   },
   "plugins": [
     {
-      "name": "ssot-check",
+      "name": "context-drift",
       "source": "./",
-      "description": "Find duplicated facts and report documentation drift against a curated source-of-truth manifest.",
+      "description": "Copied-fact drift, stale vendored skills, and agent instructions past a runtime's load limit.",
       "category": "development",
-      "keywords": ["documentation", "drift", "single-source-of-truth"]
+      "keywords": ["agents-md", "claude-md", "agent-skills", "documentation", "drift", "single-source-of-truth"]
     }
   ]
 }

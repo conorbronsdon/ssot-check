@@ -6,6 +6,47 @@ All notable changes to ssot-check are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- **`budget`**: simulates the load limits agent runtimes apply to instruction
+  files and lists the Markdown sections past the cut, the instructions no
+  session sees. Built-in presets for Claude Code `MEMORY.md` (200 lines or
+  25KB), Codex's `AGENTS.md` chain (32 KiB `project_doc_max_bytes`), and the
+  advisory `CLAUDE.md` (200 lines) and `SKILL.md` (500 lines) sizes. Needs no
+  manifest; a manifest `budgets:` list declares custom limits, including
+  `combine: ancestors` and advisory `level: warn`.
+  Also `claude-ondemand` (subdirectory `CLAUDE.md` and rules files, 40,000
+  characters), Codex's per-directory `AGENTS.override.md` precedence, and
+  `skill-description` (description + `when_to_use` truncated at 1,536
+  characters in the skill listing). Every preset quotes its runtime's docs,
+  checked 2026-12-05. Budget keys `max_chars`, `exclude`, `part`, and a list
+  for `file`.
+- **`vendor`**: checks files copied in from another repo (skills, prompts,
+  configs) against their upstream through a manifest `vendored:` list, and
+  against an optional sha256 pin, reporting each copy as in sync, `stale`
+  (upstream moved), `edited` (changed locally), missing or unverified.
+  `local_section` excludes a local tail; `--diff`, `--print-sha` and `--fetch`
+  are supported. Newlines are normalized, so CRLF checkouts are not drift.
+- `check` runs a manifest's `budgets:` and `vendored:` entries when it declares
+  them, and a manifest may now declare only those (`facts` is no longer
+  required when either is present). The JSON schema covers both sections.
+
+### Changed
+
+- **Renamed to context-drift** (repository, plugin, skill, GitHub Action
+  display name and docs). Compatible by design: `ssot_check.py`, the
+  `.ssot.yaml` manifest, the `SSOT_*` environment variables, the CLI's output
+  and the `ssot-check` / `ssot-check-validate` pre-commit hook ids keep their
+  names; `context-drift` and `context-drift-validate` are new hook aliases.
+  GitHub redirects the old repository URL. Plugin users reinstall as
+  `context-drift@context-drift`.
+- README and skill repositioned around agent instruction files: fact drift,
+  stale copied skills, and content past the load limit.
+- New demo GIF (`budget` finding a `MEMORY.md` section past the load limit,
+  then `vendor` finding a stale copied skill), recorded from real output.
+  `scripts/demo_setup.sh` builds the demo repo for `demo.tape`. The social
+  preview card shows the same and drops its stale "45 tests" line.
+
 ## [0.3.1] — 2026-11-24
 
 ### Security

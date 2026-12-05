@@ -1,4 +1,4 @@
-# ssot-check dogfoods its own release metadata. Historical versions in the
+# context-drift dogfoods its own release metadata. Historical versions in the
 # changelog and examples are excluded from discovery, but the current release
 # heading remains an explicit checked copy below.
 ignore_paths:
@@ -19,7 +19,7 @@ facts:
       - file: .claude-plugin/plugin.json
         pattern: '"version"\s*:\s*"([^"]+)"'
       - file: README.md
-        pattern: 'uses:\s*conorbronsdon/ssot-check@(v[0-9]+\.[0-9]+\.[0-9]+)'
+        pattern: 'uses:\s*conorbronsdon/context-drift@(v[0-9]+\.[0-9]+\.[0-9]+)'
       # Anchored to the file start so only the newest heading can match.
       - file: CHANGELOG.md
         pattern: '\A[\s\S]*?\n## \[([0-9]+\.[0-9]+\.[0-9]+)\]'

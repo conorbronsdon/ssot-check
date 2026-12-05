@@ -1,10 +1,14 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://github.com/conorbronsdon/ssot-check/schema/ssot.schema.json",
+  "$id": "https://github.com/conorbronsdon/context-drift/schema/ssot.schema.json",
   "title": ".ssot.yaml manifest",
-  "description": "Single-source-of-truth manifest: one canonical location per fact plus every hand-copied instance. The ssot-check CLI re-implements these checks in stdlib (validate subcommand); this schema is for editors and CI YAML-linting.",
+  "description": "Single-source-of-truth manifest: one canonical location per fact plus every hand-copied instance. The context-drift CLI re-implements these checks in stdlib (validate subcommand); this schema is for editors and CI YAML-linting.",
   "type": "object",
-  "required": ["facts"],
+  "anyOf": [
+    { "required": ["facts"] },
+    { "required": ["budgets"] },
+    { "required": ["vendored"] }
+  ],
   "additionalProperties": false,
   "properties": {
     "ignore_paths": {
@@ -28,6 +32,20 @@
       "type": "string",
       "description": "Regex (multiline). Files containing a match are skipped by every guard, e.g. a '**Status:** snapshot' header on point-in-time records."
     },
+    "budgets": {
+      "type": "array",
+      "description": "Load limits for agent instruction files. `budget` (and `check`, when present) simulates each limit and names the sections past it.",
+      "items": {
+        "$ref": "#/definitions/budget"
+      }
+    },
+    "vendored": {
+      "type": "array",
+      "description": "Files copied in from another repo (skills, prompts, config). `vendor` (and `check`, when present) compares each copy with its upstream and its optional sha256 pin.",
+      "items": {
+        "$ref": "#/definitions/vendored"
+      }
+    },
     "facts": {
       "type": "array",
       "minItems": 1,
@@ -35,6 +53,129 @@
     }
   },
   "definitions": {
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file"],
+      "anyOf": [
+        {
+          "required": ["max_lines"]
+        },
+        {
+          "required": ["max_bytes"]
+        },
+        {
+          "required": ["max_chars"]
+        }
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "file": {
+          "description": "Path or glob ('**/MEMORY.md'), or a list of them, relative to the root.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs of matched files to leave out."
+        },
+        "max_lines": {
+          "type": ["integer", "string"],
+          "pattern": "^[1-9][0-9]*$",
+          "minimum": 1,
+          "description": "Lines loaded before the rest is dropped."
+        },
+        "max_bytes": {
+          "type": ["integer", "string"],
+          "pattern": "^[1-9][0-9]*$",
+          "minimum": 1,
+          "description": "UTF-8 bytes loaded before the rest is dropped."
+        },
+        "max_chars": {
+          "type": ["integer", "string"],
+          "pattern": "^[1-9][0-9]*$",
+          "minimum": 1,
+          "description": "Characters loaded before the rest is dropped."
+        },
+        "combine": {
+          "enum": ["none", "ancestors", "codex"],
+          "description": "ancestors: count each match with same-named files in its parent directories, root first. codex: Codex's rule, one file per directory (AGENTS.override.md, then AGENTS.md, skipping empty files), root first."
+        },
+        "part": {
+          "enum": ["file", "skill-description"],
+          "description": "skill-description: measure a SKILL.md's frontmatter description plus when_to_use (max_chars only)."
+        },
+        "level": {
+          "enum": ["error", "warn"],
+          "description": "warn reports an advisory size without failing."
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "vendored": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file"],
+      "anyOf": [
+        {
+          "required": ["upstream"]
+        },
+        {
+          "required": ["sha256"]
+        }
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string",
+          "description": "The local copy."
+        },
+        "upstream": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file"],
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string",
+              "description": "A name declared under repos:."
+            }
+          }
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "description": "sha256 of the copy as last synced (newline-normalized UTF-8, above local_section)."
+        },
+        "local_section": {
+          "type": "string",
+          "description": "Marker; the copy's text from here on is local and not compared."
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
     "fact": {
       "type": "object",
       "required": ["name", "canonical"],

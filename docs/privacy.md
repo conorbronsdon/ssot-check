@@ -1,8 +1,8 @@
-# SSOT Check privacy
+# Context Drift privacy
 
 Effective September 9, 2026. Maintainer: Conor Bronsdon.
 
-SSOT Check is an open-source documentation audit tool and agent skill. It has
+Context Drift (formerly SSOT Check) is an open-source documentation audit tool and agent skill. It has
 no maintainer-operated backend, account system, analytics, or telemetry. The
 maintainer does not receive the documents you audit through ordinary use of the
 plugin.
@@ -56,7 +56,7 @@ conversations and tool access.
 
 ## Support
 
-If you open a [GitHub issue](https://github.com/conorbronsdon/ssot-check/issues),
+If you open a [GitHub issue](https://github.com/conorbronsdon/context-drift/issues),
 your GitHub identity and the content you post are public and are processed by
 GitHub under its privacy policy. Use fictional or redacted examples. Public
 issue content may remain in project history; manage your contributions through

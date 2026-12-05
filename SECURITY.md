@@ -4,7 +4,7 @@ Security fixes target the current main branch. Older revisions are not
 maintained separately.
 
 Report suspected vulnerabilities privately through
-[GitHub security advisories](https://github.com/conorbronsdon/ssot-check/security/advisories/new).
+[GitHub security advisories](https://github.com/conorbronsdon/context-drift/security/advisories/new).
 If private reporting is unavailable, open an issue requesting a private contact
 without including credentials, exploit details, or private repository content.
 
