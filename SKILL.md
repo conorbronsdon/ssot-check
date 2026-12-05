@@ -30,8 +30,10 @@ the user's task when no mode was supplied.
 - **budget**: find agent instructions a runtime never loads. Run
   `python3 "$SKILL_DIR/ssot_check.py" budget --root "$TARGET_REPO"` (no
   manifest needed). For each file over a limit, report the sections past the
-  cut and propose moving them above it, into a linked file, or out. Over a
-  `warn` budget is advisory; say so rather than treating it as a failure.
+  cut and propose moving them above it, into a linked file, or out. For a
+  `skill-description` failure, propose a shorter description that keeps the
+  trigger phrases. Over a `warn` budget is advisory; say so rather than
+  treating it as a failure.
 - **vendor**: compare copied-in files (skills, prompts, configs) with their
   upstream, using the manifest's `vendored:` list. `stale` means upstream moved:
   propose re-syncing. `edited` means the copy was changed locally: ask whether

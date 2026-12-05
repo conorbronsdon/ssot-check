@@ -48,8 +48,10 @@ OVER BUDGET (content is dropped) (1):
 1 within budget, 0 over a recommended size, 1 over a hard limit, 0 unreadable.
 ```
 
-Every agent session in that repo starts without its security rules, and
-nothing says so.
+Every agent session in that repo starts without its security rules. Claude
+Code warns Claude when *Claude's own* write pushes `MEMORY.md` over the limit;
+an index edited by hand, by a script or by another agent gets no warning until
+the next session quietly drops the tail.
 
 ## The problem: fact drift
 
@@ -597,29 +599,47 @@ add to them. Only Markdown, text and reST files are scanned unless you pass
 
 ## Budgets
 
-Several agent runtimes load an instruction file only up to a limit and drop the
-rest without telling the user. `budget` simulates each limit and lists the
-Markdown sections past the cut. It needs no manifest:
+Agent runtimes load several kinds of instruction file only up to a limit and
+drop or defer the rest. `budget` simulates each limit and lists the Markdown
+sections past the cut. It needs no manifest:
 
 ```bash
 python3 ssot_check.py budget --root .                      # every preset
 python3 ssot_check.py budget --preset claude-memory --root ~/.claude/projects/my-repo/memory
 ```
 
+Each preset quotes its runtime's documentation (checked 2026-12-05):
+
 | Preset | Files | Limit | Level | Source |
 |--------|-------|-------|-------|--------|
-| `claude-memory` | `**/MEMORY.md` | 200 lines or 25,000 bytes, whichever comes first | error | Claude Code [memory docs](https://code.claude.com/docs/en/memory): "the first 200 lines or 25KB of MEMORY.md" load |
-| `codex-agents` | `**/AGENTS.md` | 32,768 bytes for the chain of `AGENTS.md` files from the root down to each one, joined with blank lines | error | Codex [AGENTS.md guide](https://developers.openai.com/codex/guides/agents-md): `project_doc_max_bytes`, 32 KiB by default |
-| `claude-md` | `**/CLAUDE.md` | 200 lines | warn | Claude Code docs: "target under 200 lines per CLAUDE.md file" |
-| `skill-md` | `**/SKILL.md` | 500 lines | warn | Claude Code skills docs: keep SKILL.md under 500 lines |
+| `claude-memory` | `**/MEMORY.md` | 200 lines or 25,000 bytes, whichever comes first | error | [Claude Code memory](https://code.claude.com/docs/en/memory): "the first 200 lines or 25KB of `MEMORY.md`, whichever comes first, load at session start" |
+| `claude-ondemand` | `CLAUDE.md` and `CLAUDE.local.md` below the root; `.claude/rules/` files below the root; root rules with `paths:` frontmatter | 40,000 characters | error | [Same page](https://code.claude.com/docs/en/memory#claude-ignores-the-end-of-my-subdirectory-claude-md): over the per-file limit, "Claude receives only the start of it" (40,000 characters on a 200K context window) |
+| `codex-agents` | `AGENTS.md`, `AGENTS.override.md` | 32,768 bytes for the chain from the root down, one file per directory, joined with blank lines | error | [Codex AGENTS.md guide](https://learn.chatgpt.com/docs/agent-configuration/agents-md): Codex "stops adding files once the combined size reaches the limit defined by `project_doc_max_bytes` (32 KiB by default)" |
+| `skill-description` | `**/SKILL.md` frontmatter | 1,536 characters of `description` + `when_to_use` | error | [Claude Code skills](https://code.claude.com/docs/en/skills): "the combined `description` and `when_to_use` text is truncated at 1,536 characters in the skill listing" |
+| `claude-md` | `**/CLAUDE.md` | 200 lines | warn | Claude Code memory docs: "target under 200 lines per CLAUDE.md file" |
+| `skill-md` | `**/SKILL.md` | 500 lines | warn | Claude Code skills docs: "Keep `SKILL.md` under 500 lines" |
 
 `error` budgets fail the run (exit `1`); `warn` budgets are recommendations, so
-they are reported and exit `0`. "25KB" is read as 25,000 bytes, the stricter
-reading. Bytes are UTF-8 bytes, not characters. Codex also loads a global
-`~/.codex/AGENTS.md` ahead of the repo's files, which a repo scan cannot see,
-and lets `AGENTS.override.md` replace `AGENTS.md` in a directory; size your
-budget with headroom if you use either. Runtimes change these limits: when one
-moves, declare your own instead of waiting for a release.
+they are reported and exit `0`. Details the simulation follows:
+
+- **Units.** "25KB" is read as 25,000 bytes, the stricter reading. Bytes are
+  UTF-8 bytes; the on-demand and skill-description limits count characters.
+- **Claude on-demand files.** The root `CLAUDE.md` and unscoped root rules load
+  at launch and are not under the 40,000-character cap; everything the preset
+  checks loads when Claude touches a file in that directory. Files pulled in
+  with `@path` imports are not followed. On a 1M context window the cap is
+  larger (150,000–200,000 characters by model), so 40,000 is the conservative
+  setting.
+- **Codex.** In each directory Codex uses `AGENTS.override.md` if it is
+  non-empty, otherwise `AGENTS.md`, and skips empty files. It also loads a
+  global `~/.codex/AGENTS.md` (or override) first, which a repo scan cannot
+  see: leave headroom if you use one. Custom `project_doc_fallback_filenames`
+  are not modeled; declare a budget for them.
+- **Skill descriptions.** `when_to_use` is appended to `description`; one
+  separating space is counted. The report shows the text that is cut off.
+
+Runtimes change these limits. When one moves, declare your own budget instead
+of waiting for a release.
 
 Declare budgets in the manifest to replace the presets (or add `--preset` to
 combine them):
@@ -630,16 +650,21 @@ budgets:
     file: "**/MEMORY.md"      # path or glob
     max_lines: 200
     max_bytes: 25000
-  - file: AGENTS.md
+  - file:
+      - AGENTS.md
+      - AGENTS.override.md
     max_bytes: 65536          # you raised project_doc_max_bytes
-    combine: ancestors        # count parent directories' AGENTS.md too
+    combine: codex            # Codex's chain from the root down
   - file: "docs/agents/*.md"
     max_lines: 300
     level: warn               # report, don't fail
 ```
 
-Empty files are skipped in a chain, as Codex skips them. Headings inside fenced
-code blocks are not reported as sections.
+`file` takes a path, a glob or a list of them; `exclude` drops matches;
+`max_chars` counts characters; `combine: ancestors` counts same-named files in
+parent directories. `part: skill-description` measures a SKILL.md's frontmatter
+`description` + `when_to_use` instead of the file. Headings inside fenced code
+blocks are not reported as sections.
 
 ## Vendored copies
 

@@ -2325,47 +2325,71 @@ def pointers_exit_code(result, strict=False):
 
 # --------------------------------------------------------------------------- #
 # Context budgets. Agent runtimes load some instruction files only up to a
-# limit and drop the rest without telling the user. `budget` simulates each
-# limit and names the sections past the cut: those are instructions no agent
-# session will ever see.
+# limit and drop the rest. `budget` simulates each limit and names the sections
+# past the cut: instructions that never reach the agent.
 #
-# Built-in presets (override or extend them with a manifest `budgets:` list):
-#   claude-memory  Claude Code auto memory loads "the first 200 lines or 25KB
-#                  of MEMORY.md" (code.claude.com/docs/en/memory). 25KB is
-#                  taken as 25,000 bytes, the stricter reading.
-#   claude-md      Claude Code docs: "target under 200 lines per CLAUDE.md
-#                  file" (advisory, so a warning).
-#   codex-agents   Codex concatenates AGENTS.md from the project root down to
-#                  the working directory, joined with blank lines, and stops
-#                  adding files at project_doc_max_bytes (32 KiB default).
-#                  Checked per AGENTS.md as the chain ending at it. The global
-#                  ~/.codex/AGENTS.md also counts in a real session; it is not
-#                  in the repo, so it is not included here.
-#   skill-md       Claude Code skills docs: "Keep SKILL.md under 500 lines"
-#                  (advisory, so a warning).
+# Built-in presets, each quoted from the runtime's docs (checked 2026-12-05;
+# override or extend them with a manifest `budgets:` list):
+#   claude-memory      code.claude.com/docs/en/memory: "the first 200 lines or
+#                      25KB of MEMORY.md, whichever comes first, load at
+#                      session start". 25KB is read as 25,000 bytes, the
+#                      stricter reading.
+#   claude-ondemand    same page: a subdirectory CLAUDE.md / CLAUDE.local.md,
+#                      a subdirectory's .claude/rules/ file, or a path-scoped
+#                      rule over "40,000 characters" (200K context window)
+#                      means "Claude receives only the start of it".
+#   claude-md          same page: "target under 200 lines per CLAUDE.md file"
+#                      (advisory: a warning).
+#   codex-agents       learn.chatgpt.com/docs/agent-configuration/agents-md:
+#                      one file per directory (AGENTS.override.md, then
+#                      AGENTS.md), root down, "joining them with blank lines";
+#                      Codex "stops adding files once the combined size
+#                      reaches" project_doc_max_bytes (32 KiB by default).
+#                      The global ~/.codex file also counts in a real session;
+#                      it is outside the repo, so it is not included here.
+#   skill-md           code.claude.com/docs/en/skills: "Keep SKILL.md under
+#                      500 lines" (advisory: a warning).
+#   skill-description  same page: "the combined description and when_to_use
+#                      text is truncated at 1,536 characters in the skill
+#                      listing", the text Claude uses to decide when to use
+#                      the skill.
 # --------------------------------------------------------------------------- #
 BUDGET_PRESETS = {
     "claude-memory": {"file": "**/MEMORY.md", "max_lines": 200,
                       "max_bytes": 25000, "level": "error",
                       "note": "Claude Code auto memory: first 200 lines or "
                               "25KB load; the rest is dropped"},
+    "claude-ondemand": {"file": ["**/CLAUDE.md", "**/CLAUDE.local.md",
+                                 "**/.claude/rules/*.md"],
+                        "max_chars": 40000, "level": "error",
+                        "select": "claude-ondemand",
+                        "note": "Claude Code loads only the first 40,000 "
+                                "characters of an on-demand instruction file "
+                                "(200K context window)"},
     "claude-md": {"file": "**/CLAUDE.md", "max_lines": 200, "level": "warn",
                   "note": "Claude Code recommends under 200 lines per "
                           "CLAUDE.md"},
-    "codex-agents": {"file": "**/AGENTS.md", "max_bytes": 32768,
-                     "combine": "ancestors", "level": "error",
+    "codex-agents": {"file": ["**/AGENTS.md", "**/AGENTS.override.md"],
+                     "max_bytes": 32768, "combine": "codex", "level": "error",
                      "note": "Codex stops adding AGENTS.md files at "
                              "project_doc_max_bytes (32 KiB default)"},
     "skill-md": {"file": "**/SKILL.md", "max_lines": 500, "level": "warn",
                  "note": "Claude Code recommends keeping SKILL.md under "
                          "500 lines"},
+    "skill-description": {"file": "**/SKILL.md", "max_chars": 1536,
+                          "part": "skill-description", "level": "error",
+                          "note": "Claude Code truncates description + "
+                                  "when_to_use at 1,536 characters in the "
+                                  "skill listing"},
 }
-BUDGET_KEYS = {"name", "file", "max_lines", "max_bytes", "combine", "level",
-               "note"}
+BUDGET_KEYS = {"name", "file", "exclude", "max_lines", "max_bytes",
+               "max_chars", "combine", "part", "level", "note"}
 VALID_LEVELS = {"error", "warn"}
-VALID_COMBINE = {"none", "ancestors"}
+VALID_COMBINE = {"none", "ancestors", "codex"}
+VALID_PARTS = {"file", "skill-description"}
+CODEX_NAMES = ("AGENTS.override.md", "AGENTS.md")
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
-# Bytes Codex puts between concatenated files ("joined with blank lines").
+# What Codex puts between concatenated files ("joined with blank lines").
 _CHAIN_JOIN = "\n\n"
 
 
@@ -2384,11 +2408,31 @@ def validate_budgets(budgets, line_of=lambda d, k: None):
                                                   sorted(BUDGET_KEYS), n=1)
                 hint = f" (did you mean {close[0]!r}?)" if close else ""
                 errors.append(f"{where}: unknown key {key!r}{hint}")
-        if not isinstance(b.get("file"), str) or not b.get("file"):
-            errors.append(f"{where}: 'file' (path or glob) is required")
-        if b.get("max_lines") is None and b.get("max_bytes") is None:
-            errors.append(f"{where}: give max_lines, max_bytes or both")
-        for key in ("max_lines", "max_bytes"):
+        files = b.get("file")
+        if isinstance(files, str):
+            files = [files]
+        if not files or not isinstance(files, list) or \
+                not all(isinstance(f, str) and f for f in files):
+            errors.append(f"{where}: 'file' (a path or glob, or a list of "
+                          "them) is required")
+        exclude = b.get("exclude")
+        if exclude is not None and (not isinstance(exclude, list) or not all(
+                isinstance(g, str) for g in exclude)):
+            errors.append(f"{where}: exclude must be a list of globs")
+        if all(b.get(k) is None for k in ("max_lines", "max_bytes",
+                                          "max_chars")):
+            errors.append(f"{where}: give max_lines, max_bytes or max_chars")
+        part = b.get("part", "file")
+        if part not in VALID_PARTS:
+            errors.append(f"{where}: part {part!r} not one of "
+                          f"{sorted(VALID_PARTS)}")
+        elif part == "skill-description" and (
+                b.get("max_lines") is not None or
+                b.get("max_bytes") is not None or
+                b.get("combine", "none") != "none"):
+            errors.append(f"{where}: part skill-description takes max_chars "
+                          "only")
+        for key in ("max_lines", "max_bytes", "max_chars"):
             val = b.get(key)
             if val is not None and not re.fullmatch(r"[1-9]\d*", str(val)):
                 errors.append(f"{where}: {key} must be a positive integer")
@@ -2403,29 +2447,98 @@ def validate_budgets(budgets, line_of=lambda d, k: None):
     return errors
 
 
-def _budget_files(root, pattern, ignore_paths, files_cache):
-    if not any(ch in pattern for ch in "*?["):
-        return [pattern] if os.path.isfile(_resolve(root, pattern)) else []
-    if not files_cache:
-        files_cache.extend(_repo_files(root))
-    return sorted(f for f in files_cache
-                  if _path_glob(f, pattern)
-                  and not _matches_any_glob(f, ignore_paths))
+def _budget_files(root, patterns, ignore_paths, files_cache, exclude=()):
+    if isinstance(patterns, str):
+        patterns = [patterns]
+    out = set()
+    for pattern in patterns:
+        if not any(ch in pattern for ch in "*?["):
+            if os.path.isfile(_resolve(root, pattern)):
+                out.add(pattern)
+            continue
+        if not files_cache:
+            files_cache.extend(_repo_files(root))
+        out.update(f for f in files_cache if _path_glob(f, pattern))
+    return sorted(f for f in out
+                  if not _matches_any_glob(f, ignore_paths)
+                  and not any(_path_glob(f, g) for g in exclude or ()))
 
 
-def _chain(root, rel, files_cache):
-    """Same-named files from the root down to rel, root first."""
-    base = PurePosixPath(rel).name
+def _frontmatter(text):
+    """The raw lines of a leading '---' YAML block, or []."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return []
+    for i in range(1, len(lines)):
+        if lines[i].strip() in ("---", "..."):
+            return lines[1:i]
+    return []
+
+
+def _frontmatter_value(fm_lines, key):
+    """A top-level scalar from frontmatter: plain, quoted, folded (>) or
+    literal (|), with indented continuation lines. None when absent."""
+    for i, line in enumerate(fm_lines):
+        m = re.match(rf"^{re.escape(key)}\s*:\s?(.*)$", line)
+        if not m:
+            continue
+        head = m.group(1).strip()
+        cont = []
+        for nxt in fm_lines[i + 1:]:
+            if nxt.strip() and not nxt[:1].isspace():
+                break
+            cont.append(nxt.strip())
+        while cont and not cont[-1]:
+            cont.pop()
+        if head[:1] in (">", "|"):
+            if head[0] == "|":
+                return "\n".join(cont)
+            return " ".join(c for c in cont if c)
+        if len(head) >= 2 and head[0] == head[-1] and head[0] in "'\"":
+            head = head[1:-1]
+        return " ".join([head] + [c for c in cont if c]).strip()
+    return None
+
+
+def _ondemand(rel, text):
+    """Claude Code loads these on demand, under its per-file character cap:
+    CLAUDE.md / CLAUDE.local.md below the root, any rules file below the
+    root's own .claude/rules/, and root rules with a `paths:` frontmatter
+    key. The root CLAUDE.md and unscoped root rules load at launch."""
+    parts = PurePosixPath(rel).parts
+    if parts[-1] in ("CLAUDE.md", "CLAUDE.local.md"):
+        return len(parts) > 1
+    if parts[:2] == (".claude", "rules"):
+        return any(re.match(r"^paths\s*:", ln)
+                   for ln in _frontmatter(text))
+    return ".claude" in parts
+
+
+def _chain(root, rel, mode="ancestors"):
+    """Files from the root down to rel's directory, root first.
+
+    ancestors: files with rel's name in each ancestor directory.
+    codex: one file per directory, AGENTS.override.md before AGENTS.md,
+    skipping a missing or empty one (Codex's per-directory rule)."""
     parts = PurePosixPath(rel).parts[:-1]
+    names = (CODEX_NAMES if mode == "codex"
+             else (PurePosixPath(rel).name,))
     chain = []
     for depth in range(len(parts) + 1):
-        cand = "/".join(parts[:depth] + (base,))
-        if cand == rel or os.path.isfile(_resolve(root, cand)):
+        for name in names:
+            cand = "/".join(parts[:depth] + (name,))
+            text = _read_file(_resolve(root, cand))
+            if text is None:
+                continue
+            if mode == "codex" and not text.strip():
+                continue
             chain.append(cand)
+            break
     return chain
 
 
-def simulate_budget(segments, max_lines=None, max_bytes=None):
+def simulate_budget(segments, max_lines=None, max_bytes=None,
+                    max_chars=None):
     """Find where a load limit cuts. segments: [(file, text)] in load order.
 
     Returns None when everything fits, else a dict naming the last loaded
@@ -2437,9 +2550,10 @@ def simulate_budget(segments, max_lines=None, max_bytes=None):
         for n, ln in enumerate(text.splitlines(keepends=True), 1):
             lines.append((fname, n, ln))
     total_bytes = sum(len(t.encode("utf-8")) for _, _, t in lines)
+    total_chars = sum(len(t) for _, _, t in lines)
     total_lines = sum(1 for f, _, _ in lines if f is not None)
     cut = None
-    seen_lines = used = 0
+    seen_lines = used = chars = 0
     for i, (fname, n, text) in enumerate(lines):
         size = len(text.encode("utf-8"))
         if fname is not None and max_lines and seen_lines + 1 > max_lines:
@@ -2448,12 +2562,16 @@ def simulate_budget(segments, max_lines=None, max_bytes=None):
         if max_bytes and used + size > max_bytes:
             cut, why = i, f"byte limit {max_bytes:,}"
             break
+        if max_chars and chars + len(text) > max_chars:
+            cut, why = i, f"character limit {max_chars:,}"
+            break
         used += size
+        chars += len(text)
         if fname is not None:
             seen_lines += 1
     if cut is None:
         return {"total_lines": total_lines, "total_bytes": total_bytes,
-                "over": False}
+                "total_chars": total_chars, "over": False}
     first = next(((f, n) for f, n, _ in lines[cut:] if f is not None),
                  (None, 0))
     lost = []
@@ -2472,8 +2590,10 @@ def simulate_budget(segments, max_lines=None, max_bytes=None):
                          "heading": f"{m.group(1)} {m.group(2)}"})
     lost_lines = sum(1 for f, _, _ in lines[cut:] if f is not None)
     return {"total_lines": total_lines, "total_bytes": total_bytes,
+            "total_chars": total_chars,
             "over": True, "reason": why, "loaded_lines": seen_lines,
-            "loaded_bytes": used, "lost_lines": lost_lines,
+            "loaded_bytes": used, "loaded_chars": chars,
+            "lost_lines": lost_lines,
             "cut_file": first[0], "cut_line": first[1],
             "lost_headings": lost}
 
@@ -2485,12 +2605,32 @@ def check_budgets(root, budgets, ignore_paths=None):
         level = b.get("level", "error")
         max_lines = int(b["max_lines"]) if b.get("max_lines") else None
         max_bytes = int(b["max_bytes"]) if b.get("max_bytes") else None
-        label = b.get("name") or b["file"]
+        max_chars = int(b["max_chars"]) if b.get("max_chars") else None
+        combine = b.get("combine", "none")
+        label = b.get("name") or (b["file"] if isinstance(b["file"], str)
+                                  else ", ".join(b["file"]))
         matched = _budget_files(root, b["file"], ignore_paths or [],
-                                files_cache)
+                                files_cache, b.get("exclude"))
+        if combine == "codex":
+            # One chain per directory: the file Codex picks there.
+            picked = {}
+            for rel in matched:
+                d = str(PurePosixPath(rel).parent)
+                if d not in picked:
+                    chain = _chain(root, rel, "codex")
+                    if chain and str(PurePosixPath(chain[-1]).parent) == d:
+                        picked[d] = chain[-1]
+            matched = sorted(picked.values())
         for rel in matched:
-            chain = (_chain(root, rel, files_cache)
-                     if b.get("combine") == "ancestors" else [rel])
+            if b.get("select") == "claude-ondemand" and not _ondemand(
+                    rel, _read_file(_resolve(root, rel)) or ""):
+                continue
+            if b.get("part") == "skill-description":
+                results.append(_skill_description_budget(
+                    root, rel, label, level, max_chars, b.get("note")))
+                continue
+            chain = (_chain(root, rel, combine)
+                     if combine in ("ancestors", "codex") else [rel])
             segments = []
             unreadable = None
             for part in chain:
@@ -2505,19 +2645,43 @@ def check_budgets(root, budgets, ignore_paths=None):
                                 "status": "unreadable", "level": "error",
                                 "note": f"could not read {unreadable}"})
                 continue
-            sim = simulate_budget(segments, max_lines, max_bytes)
+            sim = simulate_budget(segments, max_lines, max_bytes, max_chars)
             status = ("over" if sim["over"] and level == "error" else
                       "warn" if sim["over"] else "ok")
             row = {"budget": label, "file": rel, "status": status,
                    "level": level, "chain": chain if len(chain) > 1 else None,
                    "max_lines": max_lines, "max_bytes": max_bytes,
-                   "note": b.get("note")}
+                   "max_chars": max_chars, "note": b.get("note")}
             row.update(sim)
             results.append(row)
     summary = {s: sum(1 for r in results if r["status"] == s)
                for s in ("ok", "warn", "over", "unreadable")}
     return {"budgets": results, "summary": summary,
             "exit_code": 1 if summary["over"] or summary["unreadable"] else 0}
+
+
+def _skill_description_budget(root, rel, label, level, max_chars, note):
+    text = _read_file(_resolve(root, rel))
+    row = {"budget": label, "file": rel, "level": level, "note": note,
+           "part": "skill-description", "max_chars": max_chars}
+    if text is None:
+        row.update(status="unreadable", level="error",
+                   note=f"could not read {rel}")
+        return row
+    fm = _frontmatter(text)
+    desc = _frontmatter_value(fm, "description") or ""
+    when = _frontmatter_value(fm, "when_to_use") or ""
+    # when_to_use is appended to description; count one separating space.
+    listing = desc + (" " + when if desc and when else when)
+    row["total_chars"] = len(listing)
+    over = len(listing) > max_chars
+    row["over"] = over
+    row["status"] = ("over" if over and level == "error" else
+                     "warn" if over else "ok")
+    if over:
+        row["reason"] = f"character limit {max_chars:,}"
+        row["lost_text"] = listing[max_chars:]
+    return row
 
 
 def render_budgets(result):
@@ -2535,10 +2699,22 @@ def render_budgets(result):
             if status == "unreadable":
                 _print(f"  - {r['file']}: {r['note']}")
                 continue
+            if r.get("part") == "skill-description":
+                lost = r["lost_text"]
+                _print(f"  - {r['file']} [{r['budget']}]: description + "
+                       f"when_to_use is {r['total_chars']:,} characters; "
+                       f"hits the {r['reason']}")
+                _print(f"      cut off: \"{lost[:120]}"
+                       f"{'...' if len(lost) > 120 else ''}\"")
+                if r.get("note"):
+                    _print(f"      ({r['note']})")
+                continue
             chain = (" (chain: " + " + ".join(r["chain"]) + ")"
                      if r.get("chain") else "")
-            _print(f"  - {r['file']}{chain} [{r['budget']}]: "
-                   f"{r['total_lines']} lines / {r['total_bytes']:,} bytes; "
+            size = (f"{r['total_chars']:,} characters"
+                    if r.get("max_chars") else
+                    f"{r['total_lines']} lines / {r['total_bytes']:,} bytes")
+            _print(f"  - {r['file']}{chain} [{r['budget']}]: {size}; "
                    f"hits the {r['reason']}")
             hard = status == "over"
             _print(f"      {'last loaded' if hard else 'within the limit'}: "

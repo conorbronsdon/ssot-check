@@ -15,6 +15,12 @@ All notable changes to ssot-check are documented here. The format follows
   advisory `CLAUDE.md` (200 lines) and `SKILL.md` (500 lines) sizes. Needs no
   manifest; a manifest `budgets:` list declares custom limits, including
   `combine: ancestors` and advisory `level: warn`.
+  Also `claude-ondemand` (subdirectory `CLAUDE.md` and rules files, 40,000
+  characters), Codex's per-directory `AGENTS.override.md` precedence, and
+  `skill-description` (description + `when_to_use` truncated at 1,536
+  characters in the skill listing). Every preset quotes its runtime's docs,
+  checked 2026-12-05. Budget keys `max_chars`, `exclude`, `part`, and a list
+  for `file`.
 - **`vendor`**: checks files copied in from another repo (skills, prompts,
   configs) against their upstream through a manifest `vendored:` list, and
   against an optional sha256 pin, reporting each copy as in sync, `stale`

@@ -166,6 +166,134 @@ class BudgetCommandTests(unittest.TestCase):
         self.assertEqual(code, 0)
 
 
+class CodexOverrideTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rows(self):
+        code, out = run(["budget", "--root", self.root,
+                         "--preset", "codex-agents", "--json"])
+        return code, {r["file"]: r for r in json.loads(out)["budgets"]}
+
+    def test_override_replaces_agents_md_in_its_directory(self):
+        write(os.path.join(self.root, "AGENTS.md"), "a" * 30000 + "\n")
+        write(os.path.join(self.root, "AGENTS.override.md"), "short\n")
+        write(os.path.join(self.root, "pkg", "AGENTS.md"), "p" * 5000 + "\n")
+        code, rows = self.rows()
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(rows), ["AGENTS.override.md",
+                                        "pkg/AGENTS.md"])
+        self.assertEqual(rows["pkg/AGENTS.md"]["chain"],
+                         ["AGENTS.override.md", "pkg/AGENTS.md"])
+
+    def test_without_override_the_big_root_file_counts(self):
+        write(os.path.join(self.root, "AGENTS.md"), "a" * 30000 + "\n")
+        write(os.path.join(self.root, "pkg", "AGENTS.md"), "p" * 5000 + "\n")
+        code, rows = self.rows()
+        self.assertEqual(code, 1)
+        self.assertEqual(rows["pkg/AGENTS.md"]["status"], "over")
+
+    def test_empty_override_falls_back_to_agents_md(self):
+        write(os.path.join(self.root, "AGENTS.md"), "a" * 30000 + "\n")
+        write(os.path.join(self.root, "AGENTS.override.md"), "\n")
+        write(os.path.join(self.root, "pkg", "AGENTS.md"), "p" * 5000 + "\n")
+        code, rows = self.rows()
+        self.assertEqual(code, 1)
+        self.assertEqual(rows["pkg/AGENTS.md"]["chain"],
+                         ["AGENTS.md", "pkg/AGENTS.md"])
+
+
+class OnDemandTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def files(self):
+        code, out = run(["budget", "--root", self.root,
+                         "--preset", "claude-ondemand", "--json"])
+        return code, {r["file"]: r for r in json.loads(out)["budgets"]}
+
+    def test_subdirectory_claude_md_over_40k_chars_fails(self):
+        # 30,000 two-byte characters: 60,000 bytes but under 40,000 chars.
+        write(os.path.join(self.root, "a", "CLAUDE.md"), "é" * 30000 + "\n")
+        write(os.path.join(self.root, "b", "CLAUDE.md"),
+              "x" * 40000 + "\n## Late rules\n")
+        code, rows = self.files()
+        self.assertEqual(code, 1)
+        self.assertEqual(rows["a/CLAUDE.md"]["status"], "ok")
+        self.assertEqual(rows["b/CLAUDE.md"]["status"], "over")
+        self.assertEqual(rows["b/CLAUDE.md"]["lost_headings"][0]["heading"],
+                         "## Late rules")
+
+    def test_root_claude_md_and_unscoped_root_rule_are_not_on_demand(self):
+        big = "x" * 50000 + "\n"
+        write(os.path.join(self.root, "CLAUDE.md"), big)
+        write(os.path.join(self.root, ".claude", "rules", "style.md"), big)
+        code, rows = self.files()
+        self.assertEqual((code, rows), (0, {}))
+
+    def test_path_scoped_root_rule_and_nested_rules_are_on_demand(self):
+        big = "x" * 50000 + "\n"
+        write(os.path.join(self.root, ".claude", "rules", "api.md"),
+              "---\npaths:\n  - src/api/**\n---\n" + big)
+        write(os.path.join(self.root, "svc", ".claude", "rules", "x.md"), big)
+        write(os.path.join(self.root, "svc", "CLAUDE.local.md"), big)
+        code, rows = self.files()
+        self.assertEqual(code, 1)
+        self.assertEqual(sorted(rows), [".claude/rules/api.md",
+                                        "svc/.claude/rules/x.md",
+                                        "svc/CLAUDE.local.md"])
+
+
+class SkillDescriptionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def check(self, frontmatter):
+        write(os.path.join(self.root, "s", "SKILL.md"),
+              "---\nname: s\n" + frontmatter + "---\n# Body\n")
+        code, out = run(["budget", "--root", self.root,
+                         "--preset", "skill-description", "--json"])
+        return code, json.loads(out)["budgets"][0]
+
+    def test_inline_description_under_limit(self):
+        code, row = self.check("description: " + "d" * 1536 + "\n")
+        self.assertEqual((code, row["status"], row["total_chars"]),
+                         (0, "ok", 1536))
+
+    def test_description_plus_when_to_use_over_limit(self):
+        code, row = self.check("description: " + "d" * 1000 + "\n"
+                               "when_to_use: \"" + "w" * 536 + "\"\n")
+        self.assertEqual((code, row["status"]), (1, "over"))
+        self.assertEqual(row["total_chars"], 1537)
+        self.assertEqual(row["lost_text"], "w")
+
+    def test_folded_block_description(self):
+        body = "".join("  " + "f" * 99 + "\n" for _ in range(16))
+        code, row = self.check("description: >\n" + body +
+                               "argument-hint: x\n")
+        # 16 lines of 99, folded with single spaces: 1,599 characters.
+        self.assertEqual(row["total_chars"], 1599)
+        self.assertEqual(code, 1)
+
+    def test_no_frontmatter_is_ok(self):
+        write(os.path.join(self.root, "s", "SKILL.md"), "# No frontmatter\n")
+        code, out = run(["budget", "--root", self.root,
+                         "--preset", "skill-description", "--json"])
+        self.assertEqual(code, 0)
+
+
 class ValidateTests(unittest.TestCase):
     def test_budgets_only_manifest_is_valid(self):
         m = sc.parse_manifest("budgets:\n  - file: a.md\n    max_lines: 5\n")
@@ -180,8 +308,9 @@ class ValidateTests(unittest.TestCase):
                                     {"file": "a", "max_bytes": "9",
                                      "level": "loud", "combne": "x"}])
         text = " | ".join(errs)
-        self.assertIn("give max_lines, max_bytes or both", text)
-        self.assertIn("'file' (path or glob) is required", text)
+        self.assertIn("give max_lines, max_bytes or max_chars", text)
+        self.assertIn("'file' (a path or glob, or a list of them) is "
+                      "required", text)
         self.assertIn("max_lines must be a positive integer", text)
         self.assertIn("level 'loud'", text)
         self.assertIn("did you mean 'combine'", text)

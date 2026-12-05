@@ -63,6 +63,9 @@
         },
         {
           "required": ["max_bytes"]
+        },
+        {
+          "required": ["max_chars"]
         }
       ],
       "properties": {
@@ -70,8 +73,25 @@
           "type": "string"
         },
         "file": {
-          "type": "string",
-          "description": "Path or glob ('**/MEMORY.md'), relative to the root."
+          "description": "Path or glob ('**/MEMORY.md'), or a list of them, relative to the root.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs of matched files to leave out."
         },
         "max_lines": {
           "type": ["integer", "string"],
@@ -85,9 +105,19 @@
           "minimum": 1,
           "description": "UTF-8 bytes loaded before the rest is dropped."
         },
+        "max_chars": {
+          "type": ["integer", "string"],
+          "pattern": "^[1-9][0-9]*$",
+          "minimum": 1,
+          "description": "Characters loaded before the rest is dropped."
+        },
         "combine": {
-          "enum": ["none", "ancestors"],
-          "description": "ancestors: count each match together with same-named files in its parent directories, root first (Codex's AGENTS.md chain)."
+          "enum": ["none", "ancestors", "codex"],
+          "description": "ancestors: count each match with same-named files in its parent directories, root first. codex: Codex's rule, one file per directory (AGENTS.override.md, then AGENTS.md, skipping empty files), root first."
+        },
+        "part": {
+          "enum": ["file", "skill-description"],
+          "description": "skill-description: measure a SKILL.md's frontmatter description plus when_to_use (max_chars only)."
         },
         "level": {
           "enum": ["error", "warn"],
