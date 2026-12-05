@@ -35,6 +35,10 @@ All notable changes to ssot-check are documented here. The format follows
 
 - README and skill repositioned around agent instruction files: fact drift,
   stale copied skills, and content past the load limit.
+- New demo GIF (`budget` finding a `MEMORY.md` section past the load limit,
+  then `vendor` finding a stale copied skill), recorded from real output.
+  `scripts/demo_setup.sh` builds the demo repo for `demo.tape`. The social
+  preview card shows the same and drops its stale "45 tests" line.
 
 ## [0.3.1] — 2026-11-24
 

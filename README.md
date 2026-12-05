@@ -5,7 +5,7 @@ skills, no instructions past the load limit.**
 
 <p align="center">
   <img src="docs/demo.gif" width="820"
-       alt="Terminal demo: ssot-check reports IN SYNC for a price fact shared across two files (exit 0), then after the landing-page copy is edited to a different price it reports DRIFTED with exact locations pricing.md:3 versus landing.md:3 and exits 1." />
+       alt="Terminal demo: ssot-check budget reports that memory/MEMORY.md is 206 lines, over Claude Code's 200-line load limit, and that its '## Security' section at line 205 is never loaded. Then ssot-check vendor --diff reports a copied writing skill as stale: upstream added the rule 'Never use leverage as a verb', and the command exits 1." />
 </p>
 
 Agents act on what they read: `AGENTS.md`, `CLAUDE.md`, skills, memory files
